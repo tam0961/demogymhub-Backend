@@ -431,7 +431,7 @@ classesRouter.post('/registrations/:id/cancel', authorize('pt_sessions.cancel'),
   });
   await audit(req.auth!.userId, 'group_registration.cancelled', { after: regToApi(out) }, req.ip, id);
   if (found.status === 'booked') void syncCalendar('calendar_delete', found.name, [calLine(found.class)]);
-  if (found.status === 'booked') void sendCancelMail({ name: found.name, email: found.email }, [calLine(found.class)]);
+  if (found.status === 'booked') void sendCancelMail({ name: found.name, email: found.email, memberId: found.memberId }, [calLine(found.class)]);
   res.json({ data: regToApi(out) });
 });
 
@@ -485,7 +485,7 @@ classesRouter.post('/:id/trainer', authorize('pt_sessions.create'), async (req, 
 
 classesRouter.post('/:id/cancel', authorize('pt_sessions.cancel'), async (req, res) => {
   const cls = await loadClass(req);
-  let cancelledRegs: { name: string; email: string | null }[] = [];
+  let cancelledRegs: { name: string }[] = [];
   const out = await prisma.$transaction(async (tx) => {
     await lockKey(tx, 'class:' + cls.id);
     const flip = await tx.groupClass.updateMany({ where: { id: cls.id, status: 'scheduled' }, data: { status: 'cancelled' } });
@@ -498,6 +498,5 @@ classesRouter.post('/:id/cancel', authorize('pt_sessions.cancel'), async (req, r
   });
   await audit(req.auth!.userId, 'group_class.cancelled', { after: classToApi(out) }, req.ip, cls.id);
   for (const r of cancelledRegs) void syncCalendar('calendar_delete', r.name, [calLine(cls)]);
-  for (const r of cancelledRegs) void sendCancelMail(r, [calLine(cls)], true);
   res.json({ data: classToApi(out) });
 });

@@ -65,12 +65,16 @@ export async function sendBookingMails(member: { id: string; name: string; phone
   }
 }
 
-export async function sendCancelMail(who: { name: string; email: string | null }, lines: Line[], byGym = false) {
+export async function sendCancelMail(who: { name: string; email: string | null; memberId: string }, lines: Line[]) {
   if (!who.email) return;
   try {
+    const contracts = await prisma.contract.findMany({
+      where: { memberId: who.memberId, status: 'active', package: { category: 'pt_group' } },
+      select: { sessionsLeft: true },
+    });
+    const remain = contracts.reduce((t, c) => t + (c.sessionsLeft ?? 0), 0);
     const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
-    const body = byGym ? 'Rất tiếc, lớp sau đã bị hủy, buổi của bạn được hoàn lại:' : 'Bạn đã hủy thành công lớp:';
-    await deliver(who.email, byGym ? 'Lớp đã bị hủy - TH Gym' : 'Hủy đăng ký lớp thành công - TH Gym', `<p>Chào ${esc(who.name)},</p><p>${body}</p><ul>${list}</ul>`);
+    await deliver(who.email, 'Hủy đăng ký lớp thành công - TH Gym', `<p>Chào ${esc(who.name)},</p><p>Bạn đã hủy thành công lớp:</p><ul>${list}</ul><p><b>Tổng số buổi còn lại:</b> ${remain}</p>`);
   } catch (e) {
     logger.warn({ err: (e as Error).message }, 'cancel mail error');
   }
