@@ -9,6 +9,7 @@ export type Tx = Prisma.TransactionClient;
 export const MEMBER_CATEGORIES = ['member'] as const;
 export const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'] as const;
 export const isPtCategory = (c: string | null | undefined) => !!c && c.startsWith('pt_');
+export const needsPtInCharge = (c: string | null | undefined) => c === 'pt_1on1' || c === 'pt_1on2';
 /** The usage deadline (HSD) exists only for 1:1 PT packages. */
 export const hasUsageDeadline = (c: string | null | undefined) => c === 'pt_1on1';
 

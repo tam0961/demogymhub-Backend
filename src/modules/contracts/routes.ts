@@ -11,7 +11,7 @@ import { branchAllowed, can } from '../rbac/service';
 import { contractPdf } from './pdf';
 import { notifyContract } from '../zalo/service';
 import { nextContractCode } from './codes';
-import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
+import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, needsPtInCharge, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
 
 export const contractsRouter = Router();
 contractsRouter.use(authenticate);
@@ -195,7 +195,7 @@ contractsRouter.patch('/:id/staff', authorize('contracts.create'), async (req, r
   const cur = await scoped(req, id);
   if (b.pt_user_id && b.pt_user_id === cur.ptUserId) throw conflict('PT_UNCHANGED', 'New PT must be different from the current PT');
   const pkg = await prisma.package.findUniqueOrThrow({ where: { id: cur.packageId }, select: { category: true } });
-  if (b.pt_user_id === null && isPtCategory(pkg.category)) throw badRequest('PT_REQUIRED', 'PT in charge is required for PT packages');
+  if (b.pt_user_id === null && needsPtInCharge(pkg.category)) throw badRequest('PT_REQUIRED', 'PT in charge is required for PT packages');
   const data: { saleUserId?: string | null; saleName?: string | null; ptUserId?: string | null; ptName?: string | null } = {};
   if (b.sale_user_id !== undefined) {
     const u = b.sale_user_id ? await saleStaff(cur.branchId, b.sale_user_id) : null;
@@ -264,7 +264,7 @@ contractsRouter.post('/', authorize('contracts.create'), async (req, res) => {
   const total = priceOf(pkg, eff.discount);
   const userId = req.auth!.userId;
   const sale = b.sale_user_id ? await saleStaff(member.branchId, b.sale_user_id) : null;
-  if (isPtCategory(pkg.category) && !b.pt_user_id) throw badRequest('PT_REQUIRED', 'PT in charge is required for PT packages');
+  if (needsPtInCharge(pkg.category) && !b.pt_user_id) throw badRequest('PT_REQUIRED', 'PT in charge is required for PT packages');
   const pt = b.pt_user_id ? await ptStaff(member.branchId, b.pt_user_id) : null;
   let renewedFromId: string | null = null;
   if (b.renewed_from_id) {
