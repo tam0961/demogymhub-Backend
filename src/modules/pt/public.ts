@@ -98,14 +98,14 @@ publicRouter.post('/book', async (req, res) => {
   if (ids.length > MAX_PICK) throw new HttpError(400, 'TOO_MANY', `Choose at most ${MAX_PICK} sessions`);
   const phone = normalizePhone(b.phone);
   if ((await hit(`pub:book:${phone}`, 600)).count > 4) throw new HttpError(429, 'RATE', 'Too many attempts, try again in a few minutes');
-  const dupKey = `pub:dup:${phone}:${crypto.createHash('sha1').update([...ids].sort().join(',')).digest('hex')}`;
-  if ((await redis.set(dupKey, '1', 'EX', 120, 'NX')) === null) throw new HttpError(409, 'DUPLICATE', 'This booking was just submitted');
 
   const member = await prisma.member.findUnique({ where: { phone } });
   if (!member) throw new HttpError(404, 'NO_MEMBER', 'Phone number is not a member');
   const elig = await ptEligibility(member.id);
   if (!elig.member_package.ok) throw conflict('MEMBER_PACKAGE_EXPIRED', 'Member package is no longer valid');
 
+  const dupKey = `pub:dup:${phone}:${crypto.createHash('sha1').update([...ids].sort().join(',')).digest('hex')}`;
+  if ((await redis.set(dupKey, '1', 'EX', 10, 'NX')) === null) throw new HttpError(409, 'DUPLICATE', 'This booking was just submitted');
   const lockCheck = (startAt: Date) => {
     if (new Date() >= lockAt(startAt)) throw conflict('CLASS_LOCKED', 'Registration is locked from 21:00 the day before the class');
   };
