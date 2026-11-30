@@ -12,6 +12,16 @@ const dmy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice
 
 async function deliver(to: string, subject: string, html: string) {
   if (config.APP_ENV === 'test') bookingOutbox.push({ to, subject, html });
+  if (config.MAIL_WEBHOOK_URL && config.MAIL_WEBHOOK_SECRET) {
+    const w = await fetch(config.MAIL_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ secret: config.MAIL_WEBHOOK_SECRET, to, subject, html }),
+    });
+    const j = (await w.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+    if (!w.ok || !j?.ok) logger.warn({ to, status: w.status, error: j?.error }, 'booking mail webhook failed');
+    return;
+  }
   if (!config.MAIL_API_KEY || !config.MAIL_FROM) {
     logger.info({ to, subject }, 'booking mail skipped: MAIL_API_KEY or MAIL_FROM not set');
     return;

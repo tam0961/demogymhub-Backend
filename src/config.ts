@@ -36,6 +36,8 @@ const schema = z.object({
   MAIL_API_KEY: z.string().default(''),
   MAIL_FROM: z.string().default(''),
   BOOKING_ADMIN_EMAIL: z.string().default(''),
+  MAIL_WEBHOOK_URL: z.string().default(''),
+  MAIL_WEBHOOK_SECRET: z.string().default(''),
 });
 
 const parsed = schema.safeParse(process.env);
