@@ -145,7 +145,7 @@ type CurRow = {
   package: { name: string; type: string; category: string };
 };
 
-function currentToApi(r: CurRow) {
+function currentToApi(r: CurRow, nextStartDate: string | null = null) {
   return {
     id: r.id,
     code: r.code,
@@ -155,6 +155,7 @@ function currentToApi(r: CurRow) {
     start_date: fmtDate(r.startDate),
     end_date: fmtDate(r.endDate),
     sessions_left: r.sessionsLeft,
+    next_start_date: nextStartDate,
   };
 }
 
@@ -233,6 +234,8 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
   };
   const bestMember = new Map<string, CurRow>();
   const bestPt = new Map<string, CurRow>();
+  const running = new Set<string>();
+  const nextStart = new Map<string, Date>();
   for (const r of rows) {
     if (isPtCategory(r.package.category)) {
       const cur = bestPt.get(r.memberId);
@@ -240,9 +243,15 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
     } else if ((MEMBER_CATEGORIES as readonly string[]).includes(r.package.category)) {
       const cur = bestMember.get(r.memberId);
       if (!cur || better(r, cur)) bestMember.set(r.memberId, r);
+      if (r.status === 'active' || r.status === 'frozen') {
+        if (r.startDate && r.startDate > today) {
+          const n = nextStart.get(r.memberId);
+          if (!n || r.startDate < n) nextStart.set(r.memberId, r.startDate);
+        } else if (!r.endDate || r.endDate >= today) running.add(r.memberId);
+      }
     }
   }
-  for (const [m, r] of bestMember) current.set(m, currentToApi(r));
+  for (const [m, r] of bestMember) current.set(m, currentToApi(r, running.has(m) ? null : fmtDate(nextStart.get(m) ?? null)));
   for (const [m, r] of bestPt) pt.set(m, ptToApi(r, today));
   return { current, pt };
 }
