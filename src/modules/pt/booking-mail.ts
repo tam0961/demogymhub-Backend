@@ -69,3 +69,14 @@ export async function sendBookingMails(member: { id: string; name: string; phone
     logger.warn({ err: (e as Error).message }, 'booking mail error');
   }
 }
+
+export async function sendCancelMail(who: { name: string; email: string | null }, lines: Line[], byGym = false) {
+  if (!who.email) return;
+  try {
+    const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}-${l.end}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
+    const body = byGym ? 'Rất tiếc, lớp sau đã bị hủy, buổi của bạn được hoàn lại:' : 'Bạn đã hủy thành công lớp:';
+    await deliver(who.email, byGym ? 'Lớp đã bị hủy - TH Gym' : 'Hủy đăng ký lớp thành công - TH Gym', `<p>Chào ${esc(who.name)},</p><p>${body}</p><ul>${list}</ul>`);
+  } catch (e) {
+    logger.warn({ err: (e as Error).message }, 'cancel mail error');
+  }
+}
