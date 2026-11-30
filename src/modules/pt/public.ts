@@ -97,7 +97,7 @@ publicRouter.post('/book', async (req, res) => {
   const ids = [...new Set(b.class_ids)];
   if (ids.length > MAX_PICK) throw new HttpError(400, 'TOO_MANY', `Choose at most ${MAX_PICK} sessions`);
   const phone = normalizePhone(b.phone);
-  if ((await hit(`pub:book:${phone}`, 600)).count > 4) throw new HttpError(429, 'RATE', 'Too many attempts, try again in a few minutes');
+  if ((await hit(`pub:book:${phone}`, 600)).count > 12) throw new HttpError(429, 'RATE', 'Too many attempts, try again in a few minutes');
 
   const member = await prisma.member.findUnique({ where: { phone } });
   if (!member) throw new HttpError(404, 'NO_MEMBER', 'Phone number is not a member');
