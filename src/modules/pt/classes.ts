@@ -409,7 +409,7 @@ classesRouter.post('/:id/registrations', authorize('pt_sessions.create'), async 
   if (!elig.member_package.ok) throw conflict('MEMBER_PACKAGE_EXPIRED', 'Member package is no longer valid');
 
   const reg = await prisma.$transaction((tx) =>
-    registerInTx(tx, { classId: cls.id, member, createdBy: req.auth!.userId, source: 'manual', waitlist: true, lockCheck: (startAt) => assertOpen(req, startAt) }),
+    registerInTx(tx, { classId: cls.id, member, createdBy: req.auth!.userId, source: 'manual', lockCheck: (startAt) => assertOpen(req, startAt) }),
   );
   await audit(req.auth!.userId, 'group_registration.created', { after: regToApi(reg) }, req.ip, reg.id);
   void enqueueSheetWrites([reg.id]);
