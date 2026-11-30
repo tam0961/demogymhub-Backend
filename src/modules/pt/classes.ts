@@ -11,6 +11,7 @@ import { branchFilter, writeBranch } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
 import { assertTrainer, lockKey, ownOnly } from './shared';
 import { enqueueSheetWrites } from '../sheetsync/write';
+import { syncCalendar } from './booking-mail';
 
 export const classesRouter = Router();
 
@@ -183,6 +184,9 @@ classesRouter.post('/', authorize('pt_sessions.create'), async (req, res) => {
   await audit(req.auth!.userId, 'group_class.created', { after: classToApi(created) }, req.ip, created.id);
   res.status(201).json({ data: classToApi(created) });
 });
+
+const calLine = (c: { startAt: Date; endAt: Date; muscleGroup: string | null }) => ({ date: vnDayOf(c.startAt), start: hmVN(c.startAt), end: hmVN(c.endAt), muscle_group: c.muscleGroup });
+const hmVN = (d: Date) => new Date(d.getTime() + 7 * 3600000).toISOString().slice(11, 16);
 
 async function loadClass(req: Request) {
   const id = z.string().uuid().parse(req.params.id);
@@ -409,12 +413,13 @@ classesRouter.post('/:id/registrations', authorize('pt_sessions.create'), async 
   );
   await audit(req.auth!.userId, 'group_registration.created', { after: regToApi(reg) }, req.ip, reg.id);
   void enqueueSheetWrites([reg.id]);
+  if (reg.status === 'booked') void syncCalendar('calendar_create', reg.name, [calLine(cls)]);
   res.status(201).json({ data: regToApi(reg) });
 });
 
 classesRouter.post('/registrations/:id/cancel', authorize('pt_sessions.cancel'), async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
-  const found = await prisma.groupRegistration.findUnique({ where: { id }, include: { class: { select: { branchId: true, startAt: true } } } });
+  const found = await prisma.groupRegistration.findUnique({ where: { id }, include: { class: { select: { branchId: true, startAt: true, endAt: true, muscleGroup: true } } } });
   if (!found || !branchAllowed(req.access!, found.class.branchId)) throw notFound('Registration not found');
   const out = await prisma.$transaction(async (tx) => {
     await lockKey(tx, 'class:' + found.classId);
@@ -425,6 +430,7 @@ classesRouter.post('/registrations/:id/cancel', authorize('pt_sessions.cancel'),
     return tx.groupRegistration.findUniqueOrThrow({ where: { id }, include: regInclude });
   });
   await audit(req.auth!.userId, 'group_registration.cancelled', { after: regToApi(out) }, req.ip, id);
+  if (found.status === 'booked') void syncCalendar('calendar_delete', found.name, [calLine(found.class)]);
   res.json({ data: regToApi(out) });
 });
 
@@ -478,15 +484,18 @@ classesRouter.post('/:id/trainer', authorize('pt_sessions.create'), async (req, 
 
 classesRouter.post('/:id/cancel', authorize('pt_sessions.cancel'), async (req, res) => {
   const cls = await loadClass(req);
+  let cancelledRegs: { name: string }[] = [];
   const out = await prisma.$transaction(async (tx) => {
     await lockKey(tx, 'class:' + cls.id);
     const flip = await tx.groupClass.updateMany({ where: { id: cls.id, status: 'scheduled' }, data: { status: 'cancelled' } });
     if (flip.count === 0) throw conflict('NOT_SCHEDULED', 'Class is not in scheduled state');
     const regs = await tx.groupRegistration.findMany({ where: { classId: cls.id, status: 'booked' } });
+    cancelledRegs = regs;
     for (const r of regs) await refund(tx, r, req.auth!.userId, 'class cancelled');
     await tx.groupRegistration.updateMany({ where: { classId: cls.id, status: 'waitlist' }, data: { status: 'cancelled', cancelledAt: new Date() } });
     return tx.groupClass.findUniqueOrThrow({ where: { id: cls.id }, include: classInclude });
   });
   await audit(req.auth!.userId, 'group_class.cancelled', { after: classToApi(out) }, req.ip, cls.id);
+  for (const r of cancelledRegs) void syncCalendar('calendar_delete', r.name, [calLine(cls)]);
   res.json({ data: classToApi(out) });
 });

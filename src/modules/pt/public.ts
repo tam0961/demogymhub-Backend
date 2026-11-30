@@ -7,7 +7,7 @@ import { prisma } from '../../lib/prisma';
 import { hit, redis } from '../../lib/redis';
 import { ptEligibility } from '../contracts/service';
 import { enqueueSheetWrites } from '../sheetsync/write';
-import { sendBookingMails } from './booking-mail';
+import { sendBookingMails, syncCalendar } from './booking-mail';
 import { lockAt, registerInTx } from './classes';
 import { normalizePhone } from './sheet-import';
 
@@ -127,6 +127,7 @@ publicRouter.post('/book', async (req, res) => {
     });
     void enqueueSheetWrites(booked.map((c) => c.reg_id));
     void sendBookingMails(member, booked.map((c) => ({ date: vnDayOf(c.start_at), start: hm(c.start_at), end: hm(c.end_at), muscle_group: c.muscle_group })));
+    void syncCalendar('calendar_create', member.name, booked.map((c) => ({ date: vnDayOf(c.start_at), start: hm(c.start_at), end: hm(c.end_at), muscle_group: c.muscle_group })));
     res.status(201).json({
       data: { name: member.name, booked: booked.map((c) => ({ class_id: c.class_id, date: vnDayOf(c.start_at), start: hm(c.start_at), end: hm(c.end_at), muscle_group: c.muscle_group })) },
     });
