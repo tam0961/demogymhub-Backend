@@ -192,6 +192,24 @@ membersRouter.patch('/:id', authorize('members.update'), async (req, res) => {
   res.json({ data: toApi(m, (await photoTimes([m.id])).get(m.id)) });
 });
 
+membersRouter.delete('/:id', authorize('members.update'), async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const cur = await prisma.member.findUnique({ where: { id } });
+  if (!cur || !branchAllowed(req.access!, cur.branchId)) throw notFound('Member not found');
+  const out = await prisma.$transaction(async (tx) => {
+    const contracts = await tx.contract.count({ where: { memberId: id } });
+    const payments = contracts > 0 ? await tx.payment.count({ where: { contract: { memberId: id } } }) : 0;
+    if (contracts > 0) throw new HttpError(409, 'HAS_CONTRACTS', 'Hội viên còn hợp đồng, hãy xóa hợp đồng và phiếu thu trước', { contracts, payments });
+    const regs = await tx.groupRegistration.deleteMany({ where: { memberId: id } });
+    const sessions = await tx.ptSession.deleteMany({ where: { memberId: id } });
+    const checkins = await tx.checkin.deleteMany({ where: { memberId: id } });
+    await tx.member.delete({ where: { id } });
+    return { group_registrations: regs.count, pt_sessions: sessions.count, checkins: checkins.count };
+  });
+  await audit(req.auth!.userId, 'member.deleted', { before: toApi(cur), removed: out }, req.ip, id);
+  res.json({ data: { id, deleted: true } });
+});
+
 const MAX_PHOTO_BYTES = 200_000;
 const photoSchema = z.object({
   content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']),
