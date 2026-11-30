@@ -55,7 +55,7 @@ export async function sendBookingMails(member: { id: string; name: string; phone
     });
     const remain = contracts.reduce((t, c) => t + (c.sessionsLeft ?? 0), 0);
     const end = contracts.map((c) => c.endDate).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
-    const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}-${l.end}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
+    const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
     if (member.email) {
       const endText = end ? `<p><b>Ngày kết thúc gói tập:</b> ${dmy(fmtDate(end)!)}</p>` : '';
       await deliver(member.email, 'Xác nhận đăng ký lớp - TH Gym', `<p>Chào ${esc(member.name)},</p><p>Bạn đã đăng ký thành công:</p><ul>${list}</ul><p><b>Số buổi còn lại:</b> ${remain}</p>${endText}<p>Hẹn gặp bạn tại TH Gym</p>`, config.BOOKING_ADMIN_EMAIL || undefined);
@@ -68,7 +68,7 @@ export async function sendBookingMails(member: { id: string; name: string; phone
 export async function sendCancelMail(who: { name: string; email: string | null }, lines: Line[], byGym = false) {
   if (!who.email) return;
   try {
-    const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}-${l.end}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
+    const list = lines.map((l) => `<li>${dmy(l.date)} ${l.start}${l.muscle_group ? ` (${esc(l.muscle_group)})` : ''}</li>`).join('');
     const body = byGym ? 'Rất tiếc, lớp sau đã bị hủy, buổi của bạn được hoàn lại:' : 'Bạn đã hủy thành công lớp:';
     await deliver(who.email, byGym ? 'Lớp đã bị hủy - TH Gym' : 'Hủy đăng ký lớp thành công - TH Gym', `<p>Chào ${esc(who.name)},</p><p>${body}</p><ul>${list}</ul>`);
   } catch (e) {
