@@ -234,7 +234,7 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
   };
   const bestMember = new Map<string, CurRow>();
   const bestPt = new Map<string, CurRow>();
-  const running = new Set<string>();
+  const started = new Set<string>();
   const nextStart = new Map<string, Date>();
   for (const r of rows) {
     if (isPtCategory(r.package.category)) {
@@ -243,15 +243,15 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
     } else if ((MEMBER_CATEGORIES as readonly string[]).includes(r.package.category)) {
       const cur = bestMember.get(r.memberId);
       if (!cur || better(r, cur)) bestMember.set(r.memberId, r);
-      if (r.status === 'active' || r.status === 'frozen') {
+      if (r.status === 'active' || r.status === 'frozen' || r.status === 'expired') {
         if (r.startDate && r.startDate > today) {
           const n = nextStart.get(r.memberId);
           if (!n || r.startDate < n) nextStart.set(r.memberId, r.startDate);
-        } else if (!r.endDate || r.endDate >= today) running.add(r.memberId);
+        } else started.add(r.memberId);
       }
     }
   }
-  for (const [m, r] of bestMember) current.set(m, currentToApi(r, running.has(m) ? null : fmtDate(nextStart.get(m) ?? null)));
+  for (const [m, r] of bestMember) current.set(m, currentToApi(r, started.has(m) ? null : fmtDate(nextStart.get(m) ?? null)));
   for (const [m, r] of bestPt) pt.set(m, ptToApi(r, today));
   return { current, pt };
 }
