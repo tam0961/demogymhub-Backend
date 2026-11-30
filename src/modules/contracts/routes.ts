@@ -624,6 +624,7 @@ contractsRouter.delete('/:id', authorize('contracts.edit'), async (req, res) => 
       const total = pays.filter((x) => x.status === 'confirmed').reduce((t, x) => t + x.amount, 0);
       throw new HttpError(409, 'HAS_PAYMENTS', 'Hợp đồng đã có phiếu thu', { payments: pays.length, total });
     }
+    await tx.$executeRaw`select set_config('app.contract_delete', 'on', true)`;
     await tx.contractEvent.deleteMany({ where: { contractId: id } });
     await tx.contractTicket.deleteMany({ where: { contractId: id } });
     if (pays.length > 0) await tx.payment.deleteMany({ where: { contractId: id } });
