@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
 import { DATE_RE, addDays, dateOnly, todayVN } from '../../lib/dates';
-import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { HttpError, badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { branchFilter } from '../rbac/scope';
@@ -606,6 +606,32 @@ contractsRouter.post('/:id/unfreeze', authorize('contracts.freeze'), async (req,
   });
   await audit(userId, 'contract.unfrozen', { contract_id: cur.id }, req.ip, cur.id);
   res.json({ data: contractToApi(c) });
+});
+
+contractsRouter.delete('/:id', authorize('contracts.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const withPayments = req.query.confirm_payments === '1';
+  const cur = await scoped(req, id);
+  const userId = req.auth!.userId;
+  await prisma.$transaction(async (tx) => {
+    await lockContract(tx, id);
+    const kids = await tx.contract.count({ where: { bundleOfId: id } });
+    if (kids > 0) throw conflict('HAS_BUNDLE_CHILDREN', 'Hợp đồng này có hợp đồng con đi kèm, hãy xóa hợp đồng con trước');
+    const invoices = await tx.invoice.count({ where: { contractId: id } });
+    if (invoices > 0) throw conflict('HAS_INVOICES', 'Hợp đồng đã có hóa đơn nên không xóa được');
+    const pays = await tx.payment.findMany({ where: { contractId: id }, select: { id: true, amount: true, status: true } });
+    if (pays.length > 0 && !withPayments) {
+      const total = pays.filter((x) => x.status === 'confirmed').reduce((t, x) => t + x.amount, 0);
+      throw new HttpError(409, 'HAS_PAYMENTS', 'Hợp đồng đã có phiếu thu', { payments: pays.length, total });
+    }
+    await tx.contractEvent.deleteMany({ where: { contractId: id } });
+    await tx.contractTicket.deleteMany({ where: { contractId: id } });
+    if (pays.length > 0) await tx.payment.deleteMany({ where: { contractId: id } });
+    await tx.contract.delete({ where: { id } });
+    await syncMemberStatus(tx, cur.memberId);
+  });
+  await audit(userId, 'contract.deleted', { contract_id: cur.id, code: cur.code, member_id: cur.memberId, status: cur.status, total: cur.totalAmount, with_payments: withPayments }, req.ip, cur.id);
+  res.json({ data: { id: cur.id, deleted: true } });
 });
 
 contractsRouter.post('/:id/cancel', authorize('contracts.cancel'), async (req, res) => {
