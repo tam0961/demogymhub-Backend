@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
+import { logger } from '../../lib/logger';
 import { DATE_RE, dateOnly, dayRange, todayVN } from '../../lib/dates';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { lockAt, registerInTx } from '../pt/classes';
@@ -174,11 +175,25 @@ const leadPatch = z.object({
 
 ptAppRouter.patch('/leads/:id', async (req, res) => {
   const body = leadPatch.parse(req.body);
-  const lead = await prisma.lead.findUnique({ where: { id: req.params.id }, select: { id: true, assignedTo: true } });
+  const lead = await prisma.lead.findUnique({ where: { id: req.params.id }, select: { id: true, assignedTo: true, name: true, phone: true } });
   if (!lead || lead.assignedTo !== me(req)) throw notFound('Lead not found');
   await prisma.lead.update({ where: { id: lead.id }, data: { ...(body.status && { status: body.status }), ...(body.note !== undefined && { note: body.note }), ...(body.call_response !== undefined && { callResponse: body.call_response }) } });
+  if (body.call_response !== undefined) void pushResponseToSheet(lead.name, lead.phone, body.call_response ?? '');
   res.json({ data: { id: lead.id } });
 });
+
+/** Writes the PT's call response back to the leads Google Sheet through its Apps Script web app. Never throws. */
+async function pushResponseToSheet(name: string, phone: string, resp: string): Promise<void> {
+  try {
+    const row = await prisma.setting.findUnique({ where: { key: 'leads.sheet_writeback' } });
+    const cfg = row?.value as { url?: string; key?: string } | null;
+    if (!cfg?.url || !cfg.key) return;
+    const r = await fetch(cfg.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ a: 'resp', key: cfg.key, name, phone, resp }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) logger.error({ status: r.status }, 'lead response sheet write failed');
+  } catch (e) {
+    logger.error({ err: e }, 'lead response sheet write failed');
+  }
+}
 
 ptAppRouter.get('/off', async (req, res) => {
   const q = z.object({ from: date, to: date }).parse(req.query);
