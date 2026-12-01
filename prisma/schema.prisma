@@ -103,6 +103,7 @@ model User {
   payrollProfile  PayrollProfile?
   staffProfile    StaffProfile?
   payrollAdjustments PayrollAdjustment[]
+  pushSubscriptions PushSubscription[]
 
   @@map("users")
 }
@@ -884,4 +885,19 @@ model StaffProfile {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("staff_profiles")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }

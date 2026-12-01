@@ -38,6 +38,9 @@ const schema = z.object({
   BOOKING_ADMIN_EMAIL: z.string().default(''),
   MAIL_WEBHOOK_URL: z.string().default(''),
   MAIL_WEBHOOK_SECRET: z.string().default(''),
+  VAPID_PUBLIC_KEY: z.string().default(''),
+  VAPID_PRIVATE_KEY: z.string().default(''),
+  VAPID_SUBJECT: z.string().default('mailto:admin@thgymhub.online'),
 });
 
 const parsed = schema.safeParse(process.env);

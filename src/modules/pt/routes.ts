@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { Member, Prisma, PtSession, User } from '@prisma/client';
 import { audit } from '../../lib/audit';
+import { sendPush } from '../../lib/push';
 import { DATE_RE, dateOnly, dayRange, todayVN, vnDayOf } from '../../lib/dates';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
@@ -172,6 +173,10 @@ export async function createPtSession(req: Request, b: z.infer<typeof createSche
   });
   await audit(req.auth!.userId, 'pt_session.created', { after: toApi(created.first) }, req.ip, created.first.id);
   if (created.second) await audit(req.auth!.userId, 'pt_session.created', { after: toApi(created.second) }, req.ip, created.second.id);
+  if (b.trainer_id !== req.auth!.userId) {
+    const when = startAt.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+    void sendPush(b.trainer_id, { title: 'Lịch PT mới', body: `${created.first.member?.name ?? 'Buổi tập'} - ${when}`, url: '/pt-app' });
+  }
   return created;
 }
 
