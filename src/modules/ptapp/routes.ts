@@ -137,6 +137,8 @@ ptAppRouter.get('/leads', async (req, res) => {
       interest: l.interest,
       status: l.status,
       note: l.note,
+      pt_name: l.ptName,
+      call_response: l.callResponse,
       trial_at: l.trialAt,
       created_at: l.createdAt,
     })),
@@ -146,13 +148,14 @@ ptAppRouter.get('/leads', async (req, res) => {
 const leadPatch = z.object({
   status: z.enum(['new', 'contacted', 'trial_booked', 'lost']).optional(),
   note: z.string().max(1000).nullable().optional(),
+  call_response: z.enum(['Đã chốt', 'Đã hẹn đến tập', 'Hẹn gọi lại', 'Không nghe máy', 'Không quan tâm']).nullable().optional(),
 });
 
 ptAppRouter.patch('/leads/:id', async (req, res) => {
   const body = leadPatch.parse(req.body);
   const lead = await prisma.lead.findUnique({ where: { id: req.params.id }, select: { id: true, assignedTo: true } });
   if (!lead || lead.assignedTo !== me(req)) throw notFound('Lead not found');
-  await prisma.lead.update({ where: { id: lead.id }, data: { ...(body.status && { status: body.status }), ...(body.note !== undefined && { note: body.note }) } });
+  await prisma.lead.update({ where: { id: lead.id }, data: { ...(body.status && { status: body.status }), ...(body.note !== undefined && { note: body.note }), ...(body.call_response !== undefined && { callResponse: body.call_response }) } });
   res.json({ data: { id: lead.id } });
 });
 
