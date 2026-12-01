@@ -45,16 +45,20 @@ const COL = {
   source: /(nguon|source|chien dich|campaign)/,
   interest: /(goi quan tam|quan tam|goi tap|goi|dich vu|interest|package)/,
   note: /(ghi chu|note|nhu cau|loi nhan|noi dung)/,
+  pt: /(nguoi phu trach|pt phu trach)/,
+  resp: /^phan hoi/,
 };
 
 /** Sheet columns -> lead fields. Columns not recognised are appended to the note. */
 export function mapLeadFields(fields: Record<string, string>) {
-  const out = { name: '', phone: '', email: '', source: '', interest: '', note: [] as string[] };
+  const out = { name: '', phone: '', email: '', source: '', interest: '', pt: '', resp: '', note: [] as string[] };
   for (const [k, v] of Object.entries(fields)) {
     const val = String(v ?? '').trim();
     if (!val) continue;
     const c = fold(k);
-    if (!out.phone && COL.phone.test(c)) out.phone = val;
+    if (!out.pt && COL.pt.test(c)) out.pt = val;
+    else if (!out.resp && COL.resp.test(c)) out.resp = val;
+    else if (!out.phone && COL.phone.test(c)) out.phone = val;
     else if (!out.email && COL.email.test(c)) out.email = val;
     else if (!out.name && COL.name.test(c)) out.name = val;
     else if (!out.source && COL.source.test(c)) out.source = val;
@@ -136,10 +140,18 @@ leadsInboxRouter.post('/in', async (req, res) => {
   const phone = normPhone(f.phone);
   if (!/^\d{9,15}$/.test(phone)) throw new HttpError(422, 'PHONE_REQUIRED', 'The row has no valid phone number');
   const ext = `${item.id}:${b.ext}`;
-  if (await prisma.lead.findUnique({ where: { ext }, select: { id: true } })) return res.json({ ok: true, dup: true });
-  const ptName = wantsContact([...f.note, f.interest, ...Object.entries(clean).map(([k, v]) => `${k}: ${v}`)].join(' | ')) ? await nextPt() : null;
+  const old = await prisma.lead.findUnique({ where: { ext }, select: { id: true, ptName: true } });
+  if (old) {
+    const pt = f.pt.slice(0, 100);
+    await prisma.lead.update({
+      where: { id: old.id },
+      data: { ...(pt && pt !== old.ptName && { ptName: pt, assignedTo: await trainerId(pt) }), ...(f.resp && { callResponse: f.resp.slice(0, 100) }), ...(f.interest && { interest: f.interest.slice(0, 100) }) },
+    });
+    return res.json({ ok: true, id: old.id, updated: true });
+  }
+  const ptName = f.pt ? f.pt.slice(0, 100) : wantsContact([...f.note, f.interest, ...Object.entries(clean).map(([k, v]) => `${k}: ${v}`)].join(' | ')) ? await nextPt() : null;
   const lead = await prisma.lead.create({
-    data: { ptName, assignedTo: await trainerId(ptName), name: (f.name || phone).slice(0, 100), phone, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email) ? f.email.toLowerCase() : null, source: (f.source || 'Google Sheet').slice(0, 100), interest: f.interest ? f.interest.slice(0, 100) : null, note: f.note.join(' | ').slice(0, 1000) || null, branchId: item.branch_id, ext },
+    data: { ptName, assignedTo: await trainerId(ptName), name: (f.name || phone).slice(0, 100), phone, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email) ? f.email.toLowerCase() : null, source: (f.source || 'Google Sheet').slice(0, 100), interest: f.interest ? f.interest.slice(0, 100) : null, callResponse: f.resp ? f.resp.slice(0, 100) : null, note: f.note.join(' | ').slice(0, 1000) || null, branchId: item.branch_id, ext },
   });
   item.last_at = new Date().toISOString();
   await saveInboxKeys(list);
