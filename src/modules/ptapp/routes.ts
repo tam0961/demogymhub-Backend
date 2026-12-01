@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
 import { DATE_RE, dateOnly, dayRange, todayVN } from '../../lib/dates';
-import { badRequest, forbidden, notFound } from '../../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { lockAt, registerInTx } from '../pt/classes';
+import { ptEligibility } from '../contracts/service';
+import { enqueueSheetWrites } from '../sheetsync/write';
 import { prisma } from '../../lib/prisma';
 import { authenticate } from '../../middlewares/auth';
 import { contribution, inRangeWhere, monthRange } from '../payroll/service';
@@ -120,6 +123,24 @@ ptAppRouter.get('/classes', async (req, res) => {
       registrations: c.trainerId === me(req) ? c.registrations : [],
     })),
   });
+});
+
+ptAppRouter.post('/classes/:id/registrations', async (req, res) => {
+  const b = z.object({ member_id: z.string().uuid() }).parse(req.body);
+  const cls = await prisma.groupClass.findFirst({ where: { id: req.params.id, ...branchFilter(req) } });
+  if (!cls) throw notFound('Class not found');
+  const own = await prisma.contract.findFirst({ where: { memberId: b.member_id, ptUserId: me(req), branchId: cls.branchId, status: 'active' }, select: { id: true } });
+  if (!own) throw forbidden('Not your client');
+  const member = await prisma.member.findUnique({ where: { id: b.member_id } });
+  if (!member) throw notFound('Member not found');
+  const elig = await ptEligibility(member.id);
+  if (!elig.member_package.ok) throw conflict('MEMBER_PACKAGE_EXPIRED', 'Member package is no longer valid');
+  const reg = await prisma.$transaction((tx) =>
+    registerInTx(tx, { classId: cls.id, member, createdBy: me(req), source: 'pt_app', lockCheck: (startAt) => { if (new Date() >= lockAt(startAt)) throw conflict('CLASS_LOCKED', 'Registration is locked from 21:00 the day before the class'); } }),
+  );
+  await audit(me(req), 'group_registration.created', { after: { id: reg.id, class_id: cls.id, member_id: member.id } }, req.ip, reg.id);
+  void enqueueSheetWrites([reg.id]);
+  res.status(201).json({ data: { id: reg.id, status: reg.status } });
 });
 
 ptAppRouter.get('/leads', async (req, res) => {
