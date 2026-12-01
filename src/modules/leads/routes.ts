@@ -158,6 +158,14 @@ leadsRouter.patch('/:id', authorize('leads.update'), async (req, res) => {
   res.json({ data: toApi(l) });
 });
 
+leadsRouter.delete('/:id', authorize('leads.update'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const cur = await load(req, id);
+  await prisma.lead.delete({ where: { id } });
+  await audit(req.auth!.userId, 'lead.deleted', { before: toApi(cur) }, req.ip, id);
+  res.json({ data: { id } });
+});
+
 leadsRouter.post('/:id/status', authorize('leads.update'), async (req, res) => {
   const id = uuid.parse(req.params.id);
   const { status } = statusSchema.parse(req.body);
