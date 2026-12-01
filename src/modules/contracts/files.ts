@@ -1,0 +1,118 @@
+import crypto from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import { logger } from '../../lib/logger';
+import { prisma } from '../../lib/prisma';
+import { contractPdf } from './pdf';
+
+const KEY = 'contract_drive';
+const SCRIPT_RE = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+const FOLDER_RE = /^[\w-]{10,100}$/;
+
+export interface DriveCfg {
+  url: string;
+  folderId: string;
+  secret: string;
+}
+
+export async function getDriveCfg(): Promise<DriveCfg> {
+  const row = await prisma.setting.findUnique({ where: { key: KEY } });
+  return { url: '', folderId: '', secret: '', ...((row?.value ?? {}) as Partial<DriveCfg>) };
+}
+
+export async function saveDriveCfg(cfg: DriveCfg) {
+  const value = cfg as unknown as Prisma.InputJsonValue;
+  await prisma.setting.upsert({ where: { key: KEY }, create: { key: KEY, value }, update: { value } });
+  return cfg;
+}
+
+export async function ensureDriveSecret(): Promise<DriveCfg> {
+  const c = await getDriveCfg();
+  if (c.secret) return c;
+  return saveDriveCfg({ ...c, secret: crypto.randomBytes(18).toString('base64url') });
+}
+
+export const validScriptUrl = (s: string) => s === '' || SCRIPT_RE.test(s);
+export const validFolderId = (s: string) => s === '' || FOLDER_RE.test(s);
+export const folderIdOf = (input: string) => input.match(/\/folders\/([\w-]+)/)?.[1] ?? input.trim();
+
+async function mirror(contractId: string, code: string, memberName: string, pdf: Buffer) {
+  const cfg = await getDriveCfg();
+  if (!cfg.url || !cfg.secret) return;
+  let url: string | null = null;
+  let error: string | null = null;
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ key: cfg.secret, action: 'save_contract', folder_id: cfg.folderId, name: `${code} - ${memberName}.pdf`, pdf: pdf.toString('base64') }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok) throw new Error(`Apps Script trả mã ${res.status}`);
+    const j = (await res.json().catch(() => null)) as { ok?: boolean; url?: string; error?: string } | null;
+    if (!j) throw new Error('Apps Script trả kết quả không hợp lệ');
+    if (!j.ok || !j.url) throw new Error(j.error === 'key' ? 'Apps Script từ chối mã bí mật, dán lại script mới' : `Apps Script lỗi: ${j.error ?? 'không rõ'}`);
+    url = j.url;
+  } catch (e) {
+    error = e instanceof Error ? e.message : 'Không lưu được lên Drive';
+    logger.error({ err: e, contractId }, 'contract drive mirror failed');
+  }
+  await prisma.contractFile.update({ where: { contractId }, data: { driveUrl: url, driveError: error } });
+}
+
+/** Renders the contract PDF, keeps it in our own database and mirrors it to the owner's Drive when configured. */
+export async function storeContractFile(contractId: string, withMirror = true) {
+  const c = await prisma.contract.findUnique({ where: { id: contractId }, include: { member: true, package: true, branch: true } });
+  if (!c) return null;
+  const pdf = await contractPdf(c);
+  const data = new Uint8Array(pdf);
+  await prisma.contractFile.upsert({
+    where: { contractId },
+    create: { contractId, data, driveUrl: null, driveError: null },
+    update: { data, driveUrl: null, driveError: null },
+  });
+  if (withMirror) await mirror(contractId, c.code, c.member.name, pdf);
+  return pdf;
+}
+
+export const storeInBackground = (ids: string[]) => {
+  for (const id of ids) void storeContractFile(id).catch((e) => logger.error({ err: e, contractId: id }, 'contract pdf store failed'));
+};
+
+export async function retryMirror(contractId: string) {
+  const f = await prisma.contractFile.findUnique({ where: { contractId }, select: { data: true, contract: { select: { code: true, member: { select: { name: true } } } } } });
+  if (!f) return storeContractFile(contractId);
+  await mirror(contractId, f.contract.code, f.contract.member.name, Buffer.from(f.data));
+  return Buffer.from(f.data);
+}
+
+export function driveScriptCode(secret: string): string {
+  return `const SECRET = '${secret}';
+const FOLDER_NAME = 'Hợp đồng TH Gym';
+
+function doPost(e) {
+  try {
+    const b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (b.key !== SECRET) return out({ ok: false, error: 'key' });
+    if (b.action !== 'save_contract') return out({ ok: false, error: 'action' });
+    let folder;
+    if (b.folder_id) {
+      folder = DriveApp.getFolderById(b.folder_id);
+    } else {
+      const it = DriveApp.getFoldersByName(FOLDER_NAME);
+      folder = it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);
+    }
+    const old = folder.getFilesByName(b.name);
+    while (old.hasNext()) old.next().setTrashed(true);
+    const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.pdf), 'application/pdf', b.name));
+    return out({ ok: true, url: file.getUrl() });
+  } catch (err) {
+    return out({ ok: false, error: String(err) });
+  }
+}
+
+function out(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+}

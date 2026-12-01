@@ -85,3 +85,7 @@ printRouter.delete('/:key', authorize('system.manage_settings'), async (req, res
   await audit(req.auth!.userId, 'print_template.reset', { key }, req.ip);
   res.json({ data: { key, ...DEFAULTS[key], is_default: true } });
 });
+
+export async function getTemplate(key: TemplateKey): Promise<Tpl> {
+  return (await getStored())[key] ?? DEFAULTS[key];
+}

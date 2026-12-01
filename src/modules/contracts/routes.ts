@@ -9,6 +9,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed, can } from '../rbac/service';
 import { contractPdf } from './pdf';
+import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirror, saveDriveCfg, storeInBackground, validFolderId, validScriptUrl } from './files';
 import { notifyContract } from '../zalo/service';
 import { nextContractCode } from './codes';
 import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, needsPtInCharge, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
@@ -220,6 +221,27 @@ contractsRouter.patch('/:id/staff', authorize('contracts.create'), async (req, r
 
 const TERMS_KEY = 'contract_terms_url';
 
+contractsRouter.get('/drive-config', authorize('system.manage_settings'), async (_req, res) => {
+  const c = await getDriveCfg();
+  res.json({ data: { url: c.url, folder_id: c.folderId } });
+});
+
+contractsRouter.put('/drive-config', authorize('system.manage_settings'), async (req, res) => {
+  const b = z.object({ url: z.string().trim().max(400), folder: z.string().trim().max(300) }).parse(req.body);
+  if (!validScriptUrl(b.url)) throw badRequest('INVALID_URL', 'Địa chỉ Apps Script không hợp lệ');
+  const folderId = folderIdOf(b.folder);
+  if (!validFolderId(folderId)) throw badRequest('INVALID_FOLDER', 'Mã thư mục Drive không hợp lệ');
+  const cur = await ensureDriveSecret();
+  await saveDriveCfg({ ...cur, url: b.url, folderId });
+  await audit(req.auth!.userId, 'contract_drive.configured', { has_url: !!b.url }, req.ip);
+  res.json({ data: { url: b.url, folder_id: folderId } });
+});
+
+contractsRouter.get('/drive-script', authorize('system.manage_settings'), async (_req, res) => {
+  const c = await ensureDriveSecret();
+  res.json({ data: { code: driveScriptCode(c.secret) } });
+});
+
 contractsRouter.get('/terms-url', authorize('contracts.read'), async (_req, res) => {
   const row = await prisma.setting.findUnique({ where: { key: TERMS_KEY } });
   const v = row?.value as { url?: string } | null;
@@ -414,10 +436,28 @@ contractsRouter.get('/:id/pdf', authorize('contracts.read'), async (req, res) =>
   const id = uuid.parse(req.params.id);
   const c = await prisma.contract.findUnique({ where: { id }, include: { member: true, package: true } });
   if (!c || !branchAllowed(req.access!, c.branchId)) throw notFound('Contract not found');
-  const buf = await contractPdf(c);
+  const stored = c.status === 'draft' ? null : await prisma.contractFile.findUnique({ where: { contractId: id }, select: { data: true } });
+  const buf = stored ? Buffer.from(stored.data) : await contractPdf({ ...c, branch: await prisma.branch.findUnique({ where: { id: c.branchId } }) });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${c.code}.pdf"`);
   res.send(buf);
+});
+
+contractsRouter.get('/:id/file', authorize('contracts.read'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const cur = await scoped(req, id);
+  const f = await prisma.contractFile.findUnique({ where: { contractId: cur.id }, select: { driveUrl: true, driveError: true, updatedAt: true } });
+  const drive = await getDriveCfg();
+  res.json({ data: { stored: !!f, drive_configured: !!(drive.url && drive.secret), drive_url: f?.driveUrl ?? null, drive_error: f?.driveError ?? null, at: f?.updatedAt ?? null } });
+});
+
+contractsRouter.post('/:id/file/retry', authorize('contracts.read'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const cur = await scoped(req, id);
+  if (cur.status === 'draft') throw badRequest('NOT_SIGNED', 'Hợp đồng chưa ký');
+  await retryMirror(cur.id);
+  const f = await prisma.contractFile.findUnique({ where: { contractId: cur.id }, select: { driveUrl: true, driveError: true } });
+  res.json({ data: { drive_url: f?.driveUrl ?? null, drive_error: f?.driveError ?? null } });
 });
 
 contractsRouter.post('/:id/sign', authorize('contracts.sign'), async (req, res) => {
@@ -445,6 +485,8 @@ contractsRouter.post('/:id/sign', authorize('contracts.sign'), async (req, res) 
     return u;
   });
   await audit(userId, 'contract.signed', { contract_id: cur.id, code: cur.code }, req.ip, cur.id);
+  const kidIds = (await prisma.contract.findMany({ where: { bundleOfId: id, status: 'signed' }, select: { id: true } })).map((k) => k.id);
+  storeInBackground([id, ...kidIds]);
   res.json({ data: contractToApi(c) });
 });
 

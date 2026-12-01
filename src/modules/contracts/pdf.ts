@@ -1,63 +1,122 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import type { Contract, Member, Package } from '@prisma/client';
-import { fmtDate } from '../../lib/dates';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import fontkit from '@pdf-lib/fontkit';
+import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
+import type { Branch, Contract, Member, Package } from '@prisma/client';
+import { fmtDate, todayVN } from '../../lib/dates';
+import { getTemplate, type TemplateKey } from '../printing/routes';
+import { isDepositContract } from './service';
 
-const ascii = (s: string) =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .replace(/[^ -~]/g, '?');
+const FONT_DIR = path.resolve(process.cwd(), 'assets', 'fonts');
+const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'];
 
-const vnd = (n: number) => `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} VND`;
+export type PdfContract = Contract & { member: Member; package: Package; branch?: Branch | null };
 
-export async function contractPdf(c: Contract & { member: Member; package: Package }): Promise<Buffer> {
-  const doc = await PDFDocument.create();
-  const page = doc.addPage([595, 842]);
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  let y = 790;
-  const line = (label: string, value: string) => {
-    page.drawText(ascii(label), { x: 50, y, size: 11, font: bold, color: rgb(0.1, 0.1, 0.1) });
-    page.drawText(ascii(value), { x: 200, y, size: 11, font });
-    y -= 22;
+const dmy = (d: Date | null | undefined) => {
+  const s = fmtDate(d);
+  return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '-';
+};
+const vnd = (n: number) => `${n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')} đ`;
+
+export function contractValues(c: PdfContract): Record<string, string> {
+  const t = todayVN();
+  return {
+    chi_nhanh: c.branch?.name ?? '',
+    ten_hoi_vien: c.member.name,
+    ma_hoi_vien: c.member.code,
+    sdt: c.member.phone,
+    ma_hop_dong: c.code,
+    goi_tap: c.packageName ?? c.package.name,
+    ngay_bat_dau: dmy(c.startDate),
+    ngay_het_han: dmy(c.endDate),
+    tong_tien: vnd(c.totalAmount),
+    da_thanh_toan: vnd(c.paidAmount),
+    con_thieu: vnd(Math.max(0, c.totalAmount - c.paidAmount)),
+    nhan_vien_sale: c.saleName ?? '-',
+    pt_phu_trach: c.ptName ?? '-',
+    ngay_in: `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)}`,
+    so_ngay_bao_luu: '-',
+    ly_do: '-',
+    nguoi_nhan: '-',
+    sdt_nguoi_nhan: '-',
+    phi_chuyen_nhuong: '-',
   };
-  page.drawText('GYM MEMBERSHIP CONTRACT', { x: 50, y, size: 18, font: bold });
-  y -= 36;
-  line('Contract code', c.code);
-  line('Status', c.status);
-  line('Member', `${c.member.name} (${c.member.code})`);
-  line('Phone', c.member.phone);
-  line('Package', `${c.packageName ?? c.package.name} [${c.package.type}]`);
-  line('Start date', fmtDate(c.startDate) ?? '-');
-  line('End date', fmtDate(c.endDate) ?? '-');
-  if (c.sessionsTotal != null) line('Sessions', `${c.sessionsLeft ?? 0} left of ${c.sessionsTotal}`);
-  line('Discount', vnd(c.discount));
-  line('Total amount', vnd(c.totalAmount));
-  line('Paid amount', vnd(c.paidAmount));
-  line('Debt', vnd(Math.max(0, c.totalAmount - c.paidAmount)));
-  if (c.signedAt) line('Signed at', c.signedAt.toISOString());
-  y -= 20;
-  page.drawText('Member signature', { x: 50, y, size: 11, font: bold });
-  y -= 10;
+}
+
+export const templateKeyFor = (c: PdfContract): TemplateKey => (isDepositContract(c) ? 'contract_deposit' : PT_CATEGORIES.includes(c.package.category) ? 'contract_pt' : 'contract_member');
+
+const fill = (text: string, v: Record<string, string>) => text.replace(/\{\{(\w+)\}\}/g, (m, k: string) => v[k] ?? m);
+
+function wrap(text: string, font: PDFFont, size: number, max: number): string[] {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    if (!raw.trim()) {
+      out.push('');
+      continue;
+    }
+    let line = '';
+    for (const w of raw.split(/(\s+)/)) {
+      const next = line + w;
+      if (line && font.widthOfTextAtSize(next.trimEnd(), size) > max) {
+        out.push(line.trimEnd());
+        line = w.trimStart();
+      } else line = next;
+    }
+    out.push(line.trimEnd());
+  }
+  return out;
+}
+
+export async function contractPdf(c: PdfContract): Promise<Buffer> {
+  const tpl = await getTemplate(templateKeyFor(c));
+  const v = contractValues(c);
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(readFileSync(path.join(FONT_DIR, 'BeVietnamPro-Regular.ttf')), { subset: true });
+  const bold = await doc.embedFont(readFileSync(path.join(FONT_DIR, 'BeVietnamPro-Bold.ttf')), { subset: true });
+  const W = 595;
+  const H = 842;
+  const M = 56;
+  const size = 10.5;
+  const lead = 16;
+  let page = doc.addPage([W, H]);
+  let y = H - M;
+  const need = (h: number) => {
+    if (y - h < M) {
+      page = doc.addPage([W, H]);
+      y = H - M;
+    }
+  };
+
+  const title = fill(tpl.title, v);
+  const tw = bold.widthOfTextAtSize(title, 16);
+  page.drawText(title, { x: (W - tw) / 2, y: y - 16, size: 16, font: bold, color: rgb(0.07, 0.07, 0.07) });
+  y -= 44;
+
+  for (const line of wrap(fill(tpl.body, v), font, size, W - 2 * M)) {
+    need(lead);
+    if (line) page.drawText(line, { x: M, y: y - size, size, font, color: rgb(0.1, 0.1, 0.1) });
+    y -= lead;
+  }
+
+  y -= 16;
+  need(150);
+  page.drawText('Hội viên ký tên', { x: M, y: y - size, size, font: bold });
+  if (c.signedAt) page.drawText(`Ký lúc: ${dmy(c.signedAt)}`, { x: M, y: y - size - 16, size: 9, font, color: rgb(0.4, 0.4, 0.4) });
   const sig = c.signatureData;
   if (sig) {
-    let drawn = false;
     try {
       const m = /^data:image\/(png|jpe?g);base64,(.+)$/s.exec(sig);
       const bytes = Buffer.from(m ? m[2] : sig, 'base64');
       const isJpg = m ? m[1] !== 'png' : bytes[0] === 0xff;
       const img = isJpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
-      const s = Math.min(220 / img.width, 100 / img.height, 1);
-      page.drawImage(img, { x: 50, y: y - img.height * s, width: img.width * s, height: img.height * s });
-      drawn = true;
+      const s = Math.min(200 / img.width, 90 / img.height, 1);
+      page.drawImage(img, { x: M, y: y - 36 - img.height * s, width: img.width * s, height: img.height * s });
     } catch {
-      drawn = false;
+      page.drawText(`Đã ký: ${sig.slice(0, 60)}`, { x: M, y: y - 50, size, font });
     }
-    if (!drawn) page.drawText(ascii(`Signed: ${sig.slice(0, 60)}`), { x: 50, y: y - 16, size: 11, font });
   } else {
-    page.drawText('(not signed)', { x: 50, y: y - 16, size: 11, font, color: rgb(0.5, 0.5, 0.5) });
+    page.drawText('(chưa ký)', { x: M, y: y - 50, size, font, color: rgb(0.5, 0.5, 0.5) });
   }
   return Buffer.from(await doc.save());
 }

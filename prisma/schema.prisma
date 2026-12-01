@@ -278,6 +278,7 @@ model Package {
 }
 
 model Contract {
+  file          ContractFile?
   id            String         @id @default(uuid()) @db.Uuid
   code          String         @unique
   memberId      String         @map("member_id") @db.Uuid
@@ -510,6 +511,19 @@ model Checkin {
   @@index([branchId, checkedInAt])
   @@index([memberId, checkedInAt])
   @@map("checkins")
+}
+
+model ContractFile {
+  contractId String   @id @map("contract_id") @db.Uuid
+  data       Bytes
+  driveUrl   String?  @map("drive_url")
+  driveError String?  @map("drive_error")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  @@map("contract_files")
 }
 
 model MemberPhoto {

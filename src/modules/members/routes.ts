@@ -246,7 +246,7 @@ membersRouter.get('/:id/photo', authorize('members.read'), async (req, res) => {
   const photo = await prisma.memberPhoto.findUnique({ where: { memberId: id } });
   if (!photo) throw notFound('Photo not found');
   res.setHeader('Content-Type', photo.contentType);
-  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('Cache-Control', req.query.v ? 'private, max-age=31536000, immutable' : 'private, no-cache');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.send(Buffer.from(photo.data));
 });
