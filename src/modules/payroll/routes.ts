@@ -2,12 +2,15 @@ import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
-import { conflict, notFound } from '../../lib/errors';
+import { badRequest, conflict, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { POSITIONS, TAX_MODES, sumRows, type PayrollRow } from './calc';
+import { computeStaffSheets } from './detail';
 import { computePtStats } from './ptstats';
 import { computePreview, getPayrollSettings, savePayrollSettings } from './service';
+import { SCRIPT_URL_RE, ensureSheetSecret, exportPayrollSheets, folderIdOf, getSheetCfg, readExport, saveSheetCfg, validFolderId } from './sheet-export';
+import { payrollSheetScriptCode } from './sheet-script';
 import { currentMonthVN, readSnapshot, refreshSnapshots } from './snapshot';
 
 export const payrollRouter = Router();
@@ -167,16 +170,67 @@ payrollRouter.post('/close', authorize('payroll.manage'), async (req, res) => {
   const b = z.object({ month }).parse(req.body);
   const existing = await prisma.payrollPeriod.findUnique({ where: { month: b.month } });
   if (existing?.status === 'closed') throw conflict('PERIOD_CLOSED', 'This month is already closed');
-  const preview = await computePreview(b.month);
+  const sessionPayByKey = new Map<string, number>();
+  const preview = await computePreview(b.month, undefined, { sessionPayByKey });
+  const details = await computeStaffSheets(b.month, preview.rows, sessionPayByKey);
   const closedAt = new Date();
-  const snapshot = { rows: preview.rows, totals: preview.totals } as unknown as Prisma.InputJsonValue;
+  const snapshot = { rows: preview.rows, totals: preview.totals, details } as unknown as Prisma.InputJsonValue;
   await prisma.payrollPeriod.upsert({
     where: { month: b.month },
     update: { status: 'closed', snapshot, closedBy: req.auth!.userId, closedAt },
     create: { month: b.month, status: 'closed', snapshot, closedBy: req.auth!.userId, closedAt },
   });
   await audit(req.auth!.userId, 'payroll.period_closed', { month: b.month, rows: preview.rows.length }, req.ip);
-  res.json({ data: { month: b.month, status: 'closed', closed_at: closedAt.toISOString() } });
+  const cfg = await getSheetCfg();
+  const sheets = cfg.url && cfg.secret ? 'running' : 'not_configured';
+  if (sheets === 'running') void exportPayrollSheets(b.month);
+  res.json({ data: { month: b.month, status: 'closed', closed_at: closedAt.toISOString(), sheets } });
+});
+
+const sheetsView = async (m: string) => {
+  const e = await readExport(m);
+  const period = await prisma.payrollPeriod.findUnique({ where: { month: m } });
+  const rows = ((period?.snapshot as { rows?: PayrollRow[] } | null)?.rows ?? []).map((r) => ({ user_id: r.user_id, name: r.name, url: e?.links[r.user_id] ?? null, error: e?.failed[r.user_id] ?? null }));
+  return { month: m, configured: !!(await getSheetCfg()).url, status: e?.status ?? null, at: e?.at ?? null, url: e?.url ?? null, error: e?.error ?? null, staff: rows };
+};
+
+payrollRouter.get('/sheets', authorize('payroll.manage'), async (req, res) => {
+  const q = z.object({ month }).parse(req.query);
+  const period = await prisma.payrollPeriod.findUnique({ where: { month: q.month } });
+  if (!period || period.status !== 'closed') throw conflict('NOT_CLOSED', 'This month is not closed');
+  res.json({ data: await sheetsView(q.month) });
+});
+
+payrollRouter.post('/sheets/retry', authorize('payroll.manage'), async (req, res) => {
+  const b = z.object({ month }).parse(req.body);
+  const period = await prisma.payrollPeriod.findUnique({ where: { month: b.month } });
+  if (!period || period.status !== 'closed') throw conflict('NOT_CLOSED', 'This month is not closed');
+  const cfg = await getSheetCfg();
+  if (!cfg.url || !cfg.secret) throw conflict('SHEET_NOT_CONFIGURED', 'Chưa cấu hình Apps Script tạo sheet lương');
+  if ((await readExport(b.month))?.status === 'running') throw conflict('SHEET_RUNNING', 'Đang tạo sheet, đợi hoàn tất');
+  void exportPayrollSheets(b.month);
+  res.json({ data: { month: b.month, status: 'running' } });
+});
+
+payrollRouter.get('/sheet-config', authorize('payroll.manage'), async (_req, res) => {
+  const c = await getSheetCfg();
+  res.json({ data: { url: c.url, folder_id: c.folderId } });
+});
+
+payrollRouter.put('/sheet-config', authorize('payroll.manage'), async (req, res) => {
+  const b = z.object({ url: z.string().trim().max(400), folder: z.string().trim().max(300) }).parse(req.body);
+  if (b.url && !SCRIPT_URL_RE.test(b.url)) throw badRequest('SHEET_URL_INVALID', 'Địa chỉ phải có dạng https://script.google.com/macros/s/.../exec');
+  const folderId = folderIdOf(b.folder);
+  if (!validFolderId(folderId)) throw badRequest('SHEET_FOLDER_INVALID', 'Thư mục Drive không hợp lệ, dán link thư mục hoặc mã thư mục');
+  const c = await ensureSheetSecret();
+  await saveSheetCfg({ ...c, url: b.url, folderId });
+  await audit(req.auth!.userId, 'payroll.sheet_config_updated', { has_url: !!b.url }, req.ip);
+  res.json({ data: { url: b.url, folder_id: folderId } });
+});
+
+payrollRouter.get('/sheet-script', authorize('payroll.manage'), async (_req, res) => {
+  const c = await ensureSheetSecret();
+  res.json({ data: { code: payrollSheetScriptCode(c.secret) } });
 });
 
 payrollRouter.post('/reopen', authorize('payroll.manage'), async (req, res) => {
