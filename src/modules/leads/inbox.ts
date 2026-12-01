@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
+import { notifyLead } from '../../lib/push';
 import { HttpError } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { hit } from '../../lib/redis';
@@ -141,6 +142,7 @@ leadsInboxRouter.post('/in', async (req, res) => {
   const lead = await prisma.lead.create({
     data: { ptName, assignedTo: await trainerId(ptName), name: (f.name || phone).slice(0, 100), phone, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email) ? f.email.toLowerCase() : null, source: (f.source || 'Google Sheet').slice(0, 100), interest: f.interest ? f.interest.slice(0, 100) : null, note: f.note.join(' | ').slice(0, 1000) || null, branchId: item.branch_id, ext },
   });
+  notifyLead(lead.assignedTo, lead);
   item.last_at = new Date().toISOString();
   await saveInboxKeys(list);
   res.json({ ok: true, id: lead.id });

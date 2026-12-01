@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import type { Lead, Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
+import { notifyLead } from '../../lib/push';
 import { nextMemberCode } from '../contracts/codes';
 import { conflict, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
@@ -128,6 +129,7 @@ leadsRouter.post('/', authorize('leads.create'), async (req, res) => {
     },
   });
   await audit(req.auth!.userId, 'lead.created', { after: toApi(l) }, req.ip, l.id);
+  notifyLead(l.assignedTo, l, req.auth!.userId);
   res.status(201).json({ data: toApi(l) });
 });
 
@@ -155,6 +157,7 @@ leadsRouter.patch('/:id', authorize('leads.update'), async (req, res) => {
     },
   });
   await audit(req.auth!.userId, 'lead.updated', { before: toApi(cur), after: toApi(l) }, req.ip, id);
+  if (l.assignedTo !== cur.assignedTo) notifyLead(l.assignedTo, l, req.auth!.userId);
   res.json({ data: toApi(l) });
 });
 

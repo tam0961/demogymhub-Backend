@@ -1,4 +1,7 @@
 import { defineConfig } from 'vitest/config';
+import { createRequire } from 'node:module';
+
+const vapid = createRequire(import.meta.url)('web-push').generateVAPIDKeys();
 
 export default defineConfig({
   test: {
@@ -20,6 +23,8 @@ export default defineConfig({
       VIETQR_ACCOUNT_NO: '0123456789',
       VIETQR_ACCOUNT_NAME: 'TH GYM',
       PT_BOT_KEY: 'test-bot-key',
+      VAPID_PUBLIC_KEY: vapid.publicKey,
+      VAPID_PRIVATE_KEY: vapid.privateKey,
     },
   },
 });

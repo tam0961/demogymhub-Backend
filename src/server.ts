@@ -6,6 +6,7 @@ import { startPayrollSnapshotJob } from './modules/payroll/snapshot';
 import { startMarketingJob } from './modules/marketing/auto';
 import { startSheetPullJob } from './modules/sheetsync/pull';
 import { startSheetRetryJob } from './modules/sheetsync/write';
+import { startPushReminderJob } from './modules/push/reminders';
 import { startZnsJob } from './modules/zalo/service';
 import { startZaloBot } from './modules/zalobot/service';
 
@@ -21,4 +22,5 @@ if (config.APP_ENV !== 'test') {
   startMarketingJob();
   startPayrollSnapshotJob();
   startZaloBot();
+  startPushReminderJob();
 }

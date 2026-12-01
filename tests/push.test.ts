@@ -1,6 +1,8 @@
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/lib/prisma';
+import { notifyLead, transport } from '../src/lib/push';
+import { remindUpcoming } from '../src/modules/push/reminders';
 import { app, branchId, makeUser, tokenFor } from './helpers';
 
 let t1: string;
@@ -23,10 +25,11 @@ describe('push', () => {
     expect((await request(app).get('/api/push/key')).status).toBe(401);
   });
 
-  it('reports disabled without VAPID keys', async () => {
+  it('reports the public key when VAPID is set', async () => {
     const r = await request(app).get('/api/push/key').set(h());
     expect(r.status).toBe(200);
-    expect(r.body.data.enabled).toBe(false);
+    expect(r.body.data.enabled).toBe(true);
+    expect(r.body.data.public_key).toBeTruthy();
   });
 
   it('subscribes idempotently and unsubscribes', async () => {
@@ -39,5 +42,24 @@ describe('push', () => {
 
   it('rejects a bad subscription', async () => {
     expect((await request(app).post('/api/push/subscribe').set(h()).send({ endpoint: 'x' })).status).toBe(400);
+  });
+});
+
+describe('push triggers', () => {
+  it('reminds once per slot 30 min ahead, skips far sessions, and notifies a new lead', async () => {
+    await prisma.pushSubscription.create({ data: { userId: t1Id, endpoint: `https://push.example.test/r${Date.now()}`, p256dh: 'k', auth: 'a' } });
+    const spy = vi.spyOn(transport, 'send').mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    const startAt = new Date(Date.now() + 25 * 60000);
+    await prisma.ptSession.create({ data: { branchId: nb, trainerId: t1Id, startAt, endAt: new Date(startAt.getTime() + 3600000) } });
+    const far = new Date(Date.now() + 3 * 3600000);
+    await prisma.ptSession.create({ data: { branchId: nb, trainerId: t1Id, startAt: far, endAt: new Date(far.getTime() + 3600000) } });
+    expect(await remindUpcoming()).toBe(1);
+    expect(await remindUpcoming()).toBe(0);
+    expect(spy).toHaveBeenCalledTimes(1);
+    notifyLead(t1Id, { name: 'Lead X', phone: '0900000009' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(String(spy.mock.calls[1][1])).toContain('Lead X');
+    spy.mockRestore();
   });
 });

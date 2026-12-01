@@ -1,7 +1,13 @@
-import webpush from 'web-push';
+import * as wp from 'web-push';
 import { config } from '../config';
 import { logger } from './logger';
 import { prisma } from './prisma';
+
+export const webpush: typeof wp = (wp as unknown as { default?: typeof wp }).default ?? wp;
+
+export const transport = {
+  send: (sub: wp.PushSubscription, body: string) => webpush.sendNotification(sub, body),
+};
 
 export type PushPayload = { title: string; body: string; url?: string };
 
@@ -17,7 +23,7 @@ export async function sendPush(userId: string, payload: PushPayload): Promise<nu
   await Promise.all(
     subs.map(async (s) => {
       try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload));
+        await transport.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload));
         sent++;
       } catch (e) {
         const code = (e as { statusCode?: number }).statusCode;
@@ -27,4 +33,9 @@ export async function sendPush(userId: string, payload: PushPayload): Promise<nu
     }),
   );
   return sent;
+}
+
+export function notifyLead(assignedTo: string | null | undefined, lead: { name: string; phone: string }, actorId?: string) {
+  if (!assignedTo || assignedTo === actorId) return;
+  void sendPush(assignedTo, { title: 'Lead mới', body: `${lead.name} - ${lead.phone}`, url: '/pt-app' }).catch((e) => logger.warn({ err: e }, 'lead push failed'));
 }
