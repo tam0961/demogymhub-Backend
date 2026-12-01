@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { DEFAULT_SETTINGS, computeRow, flatRate, marginal } from '../src/modules/payroll/calc';
 import { app, makeUser, tokenFor } from './helpers';
@@ -122,6 +122,10 @@ describe('payroll calculation (pure)', () => {
 });
 
 describe('payroll API', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeAll(async () => {
     BR = (await prisma.branch.create({ data: { code: `py${sfx}`, name: 'PY' } })).id;
     await makeUser(`owner@py${sfx}.test`, 'owner', null);
@@ -275,6 +279,57 @@ describe('payroll API', () => {
     const reopened = await row('sale');
     expect(reopened.member_sales).toBe(24_000_000);
     expect((await request(app).post('/api/payroll/reopen').set(auth(owner)).send({ month: MONTH })).status).toBe(409);
+  });
+
+  it('closing builds one Google Sheet for the month, a tab per staff member, with sales and PT session lines', async () => {
+    const url = 'https://script.google.com/macros/s/AKfycbTESTpayroll/exec';
+    const bad = await request(app).put('/api/payroll/sheet-config').set(auth(owner)).send({ url: 'https://example.com/x', folder: '' });
+    expect(bad.status).toBe(400);
+    expect((await request(app).put('/api/payroll/sheet-config').set(auth(recep)).send({ url, folder: '' })).status).toBe(403);
+    const cfg = await request(app).put('/api/payroll/sheet-config').set(auth(owner)).send({ url, folder: 'https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp' });
+    expect(cfg.status).toBe(200);
+    expect(cfg.body.data.folder_id).toBe('1AbCdEfGhIjKlMnOp');
+    const code = await request(app).get('/api/payroll/sheet-script').set(auth(owner));
+    expect(code.body.data.code).toContain('create_payroll_sheets');
+
+    let posted: { key: string; action: string; folder_id: string; staff: { user_id: string; name: string; sales: { kind: string; amount: number }[]; sessions: { member_name: string; package_name: string; sessions: number; unit_price: number; amount: number }[] }[] } | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, init: { body: string }) => {
+        posted = JSON.parse(init.body);
+        const tabs = posted!.staff.map((x, i) => ({ user_id: x.user_id, gid: 100 + i }));
+        return new Response(JSON.stringify({ ok: true, url: 'https://docs.google.com/spreadsheets/d/MONTHSHEET/edit', tabs }), { status: 200 });
+      }),
+    );
+
+    const close = await request(app).post('/api/payroll/close').set(auth(owner)).send({ month: MONTH });
+    expect(close.status).toBe(200);
+    expect(close.body.data.sheets).toBe('running');
+    let view = await request(app).get('/api/payroll/sheets').query({ month: MONTH }).set(auth(owner));
+    for (let i = 0; i < 50 && view.body.data.status !== 'done'; i += 1) {
+      await new Promise((r) => setTimeout(r, 100));
+      view = await request(app).get('/api/payroll/sheets').query({ month: MONTH }).set(auth(owner));
+    }
+    expect(view.body.data.status).toBe('done');
+    expect(view.body.data.url).toBe('https://docs.google.com/spreadsheets/d/MONTHSHEET/edit');
+    expect(view.body.data.staff.find((x: { user_id: string }) => x.user_id === ids.ptFull).url).toMatch(/MONTHSHEET\/edit#gid=\d+$/);
+    expect((await request(app).get('/api/payroll/sheets').query({ month: MONTH }).set(auth(recep))).status).toBe(403);
+
+    expect(posted!.key).toBeTruthy();
+    expect(posted!.folder_id).toBe('1AbCdEfGhIjKlMnOp');
+    const pt = posted!.staff.find((x) => x.user_id === ids.ptFull)!;
+    expect(pt.sessions).toHaveLength(1);
+    expect(pt.sessions[0]).toMatchObject({ sessions: 3, unit_price: 567_000, amount: 1_701_000 });
+    expect(pt.sessions[0].package_name).toBe(`PP ${sfx}`);
+    expect(pt.sales.filter((l) => l.kind === 'pt').reduce((a, l) => a + l.amount, 0)).toBe(35_000_000);
+    const sale = posted!.staff.find((x) => x.user_id === ids.sale)!;
+    expect(sale.sessions).toHaveLength(0);
+    expect(sale.sales.filter((l) => l.kind === 'member').reduce((a, l) => a + l.amount, 0)).toBe(24_000_000);
+
+    const again = await request(app).post('/api/payroll/sheets/retry').set(auth(owner)).send({ month: MONTH });
+    expect(again.status).toBe(200);
+    expect((await request(app).post('/api/payroll/reopen').set(auth(owner)).send({ month: MONTH })).status).toBe(200);
+    await request(app).put('/api/payroll/sheet-config').set(auth(owner)).send({ url: '', folder: '' });
   });
 
   it('rejects an invalid month', async () => {
