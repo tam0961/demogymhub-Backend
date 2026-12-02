@@ -29,6 +29,7 @@ const toApi = (r: InbodyRecord, byName: string | null) => ({
   id: r.id,
   member_id: r.memberId,
   measured_on: r.measuredOn.toISOString().slice(0, 10),
+  measured_at: r.measuredAt ? r.measuredAt.toISOString() : null,
   weight: Number(r.weight),
   height: Number(r.height),
   body_fat: Number(r.bodyFat),
@@ -56,6 +57,7 @@ const importSchema = z.object({
   rows: z.array(z.object({
     phone: z.string().min(6).max(30),
     measured_on: z.string().regex(DATE_RE),
+    measured_at: z.string().datetime({ offset: true }).optional(),
     weight: num(20, 300),
     height: num(100, 250),
     body_fat: num(1, 70),
@@ -80,9 +82,10 @@ inbodyRouter.post('/inbody/import', authorize('inbody.create'), async (req, res)
     const m = cache.get(phone);
     if (!m) { unmatched.add(phone); continue; }
     const day = r.measured_on > today ? today : r.measured_on;
-    const exists = await prisma.inbodyRecord.findFirst({ where: { memberId: m.id, measuredOn: dateOnly(day), source: 'inbody', weight: r.weight, bodyFat: r.body_fat, muscle: r.muscle }, select: { id: true } });
+    const at = r.measured_at ? new Date(r.measured_at) : null;
+    const exists = await prisma.inbodyRecord.findFirst({ where: at ? { memberId: m.id, source: 'inbody', measuredAt: at } : { memberId: m.id, measuredOn: dateOnly(day), source: 'inbody', weight: r.weight, bodyFat: r.body_fat, muscle: r.muscle }, select: { id: true } });
     if (exists) { duplicate++; continue; }
-    await prisma.inbodyRecord.create({ data: { memberId: m.id, measuredOn: dateOnly(day), weight: r.weight, height: r.height, bodyFat: r.body_fat, muscle: r.muscle, source: 'inbody', createdBy: userId } });
+    await prisma.inbodyRecord.create({ data: { memberId: m.id, measuredOn: dateOnly(day), measuredAt: at, weight: r.weight, height: r.height, bodyFat: r.body_fat, muscle: r.muscle, source: 'inbody', createdBy: userId } });
     imported++;
   }
   await audit(userId, 'inbody.imported', { imported, duplicate, unmatched: unmatched.size }, req.ip);

@@ -422,6 +422,7 @@ model InbodyRecord {
   id         String   @id @default(uuid()) @db.Uuid
   memberId   String   @map("member_id") @db.Uuid
   measuredOn DateTime @map("measured_on") @db.Date
+  measuredAt DateTime? @map("measured_at") @db.Timestamptz
   weight     Decimal  @db.Decimal(5, 1)
   height     Decimal  @db.Decimal(5, 1)
   bodyFat    Decimal  @map("body_fat") @db.Decimal(4, 1)
