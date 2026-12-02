@@ -7,6 +7,7 @@ import { forbidden, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { branchAllowed } from '../rbac/service';
+import { normalizePhone } from '../pt/sheet-import';
 
 export const inbodyRouter = Router();
 inbodyRouter.use(authenticate);
@@ -50,6 +51,43 @@ const names = async (ids: (string | null)[]) => {
   const users = list.length ? await prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, name: true } }) : [];
   return new Map(users.map((u) => [u.id, u.name]));
 };
+
+const importSchema = z.object({
+  rows: z.array(z.object({
+    phone: z.string().min(6).max(30),
+    measured_on: z.string().regex(DATE_RE),
+    weight: num(20, 300),
+    height: num(100, 250),
+    body_fat: num(1, 70),
+    muscle: num(5, 150),
+  })).min(1).max(500),
+});
+
+inbodyRouter.post('/inbody/import', authorize('inbody.create'), async (req, res) => {
+  const { rows } = importSchema.parse(req.body);
+  const userId = req.auth!.userId;
+  const today = todayVN();
+  let imported = 0;
+  let duplicate = 0;
+  const unmatched = new Set<string>();
+  const cache = new Map<string, { id: string; branchId: string } | null>();
+  for (const r of rows) {
+    const phone = normalizePhone(r.phone);
+    if (!cache.has(phone)) {
+      const m = await prisma.member.findUnique({ where: { phone }, select: { id: true, branchId: true } });
+      cache.set(phone, m && branchAllowed(req.access!, m.branchId) ? m : null);
+    }
+    const m = cache.get(phone);
+    if (!m) { unmatched.add(phone); continue; }
+    const day = r.measured_on > today ? today : r.measured_on;
+    const exists = await prisma.inbodyRecord.findFirst({ where: { memberId: m.id, measuredOn: dateOnly(day), source: 'inbody', weight: r.weight, bodyFat: r.body_fat, muscle: r.muscle }, select: { id: true } });
+    if (exists) { duplicate++; continue; }
+    await prisma.inbodyRecord.create({ data: { memberId: m.id, measuredOn: dateOnly(day), weight: r.weight, height: r.height, bodyFat: r.body_fat, muscle: r.muscle, source: 'inbody', createdBy: userId } });
+    imported++;
+  }
+  await audit(userId, 'inbody.imported', { imported, duplicate, unmatched: unmatched.size }, req.ip);
+  res.json({ data: { imported, duplicate, unmatched: [...unmatched] } });
+});
 
 inbodyRouter.get('/:id/inbody', authorize('inbody.read'), async (req, res) => {
   const m = await scopedMember(req, uuid.parse(req.params.id));
