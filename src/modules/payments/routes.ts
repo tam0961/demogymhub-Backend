@@ -17,6 +17,8 @@ export const paymentsRouter = Router();
 
 const uuid = z.string().uuid();
 
+const COLLECTOR_ROLES = ['sales', 'receptionist', 'branch_manager', 'manager', 'trainer'];
+
 // Public webhook: HMAC-SHA256 over `${X-Timestamp}.${rawBody}` in X-Signature (hex).
 paymentsRouter.post('/webhook', async (req, res) => {
   const body = (req.body ?? {}) as { ref?: unknown; amount?: unknown; status?: unknown };
@@ -90,6 +92,7 @@ const createSchema = z.object({
   amount: z.number().int().positive(),
   ref: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/, 'ref must be 6-64 chars of A-Z a-z 0-9 _ -').optional(),
   note: z.string().trim().max(500).nullish(),
+  collector_user_id: uuid.nullish(),
 });
 const listSchema = z.object({
   contract_id: uuid.optional(),
@@ -97,6 +100,8 @@ const listSchema = z.object({
   status: z.enum(['pending', 'confirmed', 'failed', 'refunded']).optional(),
   method: z.enum(['cash', 'transfer', 'vietqr', 'ewallet', 'card']).optional(),
   date: z.string().regex(DATE_RE).optional(),
+  from: z.string().regex(DATE_RE).optional(),
+  to: z.string().regex(DATE_RE).optional(),
   branch_id: uuid.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -127,6 +132,20 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
   const existing = await replay();
   if (existing) return res.status(200).json({ data: paymentToApi(existing) });
 
+  let collectorId = userId;
+  if (b.collector_user_id && b.collector_user_id !== userId) {
+    const ok = await prisma.user.findFirst({
+      where: {
+        id: b.collector_user_id,
+        status: 'active',
+        OR: [{ staffProfile: null }, { staffProfile: { active: true } }],
+        userRoles: { some: { role: { key: { in: COLLECTOR_ROLES } }, OR: [{ branchId: contract.branchId }, { branchId: null }] } },
+      },
+      select: { id: true },
+    });
+    if (!ok) throw badRequest('INVALID_COLLECTOR', 'Collector must be an active staff member of the contract branch');
+    collectorId = ok.id;
+  }
   const shift = await prisma.shift.findFirst({ where: { userId, closedAt: null } });
 
   let payment: Payment;
@@ -147,7 +166,7 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
           ref: b.ref ?? newRef(),
           shiftId: shift && shift.branchId === c.branchId ? shift.id : null,
           note: b.note ?? null,
-          createdBy: userId,
+          createdBy: collectorId,
           confirmedAt: cash ? new Date() : null,
           confirmedBy: cash ? userId : null,
         },
@@ -179,6 +198,7 @@ paymentsRouter.get('/', authorize('payments.read'), async (req, res) => {
   if (q.status) where.status = q.status;
   if (q.method) where.method = q.method;
   if (q.date) where.createdAt = dayRange(q.date);
+  else if (q.from || q.to) where.createdAt = { ...(q.from ? { gte: dayRange(q.from).gte } : {}), ...(q.to ? { lt: dayRange(q.to).lt } : {}) };
   const [total, rows] = await Promise.all([
     prisma.payment.count({ where }),
     prisma.payment.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.limit, take: q.limit, include: { contract: { select: { id: true, code: true, member: { select: { id: true, code: true, name: true } } } } } }),
