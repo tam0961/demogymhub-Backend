@@ -233,6 +233,19 @@ paymentsRouter.post('/:id/confirm', authorize('payments.confirm'), async (req, r
   res.json({ data: paymentToApi(r.payment) });
 });
 
+paymentsRouter.delete('/:id', authorize('payments.delete'), async (req, res) => {
+  const p = await scopedPayment(req, uuid.parse(req.params.id));
+  const userId = req.auth!.userId;
+  await prisma.$transaction(async (tx) => {
+    await lockContract(tx, p.contractId);
+    await tx.payment.delete({ where: { id: p.id } });
+    const paid = await recalcPaid(tx, p.contractId);
+    await addEvent(tx, p.contractId, 'payment_deleted', userId, null, { payment_id: p.id, ref: p.ref, amount: p.amount, method: p.method, status: p.status, paid_amount: paid });
+  });
+  await audit(userId, 'payment.deleted', { payment_id: p.id, contract_id: p.contractId, ref: p.ref, amount: p.amount, method: p.method, status: p.status }, req.ip, p.id);
+  res.json({ data: { id: p.id } });
+});
+
 paymentsRouter.post('/:id/refund-request', authorize('payments.refund_request'), async (req, res) => {
   const b = z.object({ reason }).parse(req.body);
   const p = await scopedPayment(req, uuid.parse(req.params.id));
