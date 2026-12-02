@@ -9,6 +9,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { memberContractSummaries, ptEligibility, type CurrentContract, type PtContract } from '../contracts/service';
 import { branchFilter, writeBranch } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
+import { queueFaceJobs } from '../attendance/face-queue';
 
 export const membersRouter = Router();
 membersRouter.use(authenticate);
@@ -236,6 +237,7 @@ membersRouter.put('/:id/photo', authorize('members.update'), async (req, res) =>
     update: { contentType: b.content_type, data, updatedAt: new Date() },
   });
   await audit(req.auth!.userId, 'member.photo_updated', { bytes: data.length }, req.ip, id);
+  await queueFaceJobs(m, req.auth!.userId, req.ip);
   res.json({ data: toApi(m, photo.updatedAt) });
 });
 
