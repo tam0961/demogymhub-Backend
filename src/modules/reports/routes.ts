@@ -245,14 +245,15 @@ reportsRouter.get('/expiring', authorize('reports.view'), async (req, res) => {
 
 const svcGroup = (p: { category: string; displayGroup: string | null }): 'gym' | 'pt' | 'group' => (p.displayGroup === 'pt_group' || p.category === 'pt_group' ? 'group' : p.category === 'member' ? 'gym' : 'pt');
 
-const servicesQ = z.object({ branch_id: z.string().uuid().optional(), days: z.coerce.number().int().refine((d) => [7, 30, 90, 365].includes(d)).default(30) });
+const servicesQ = z.object({ branch_id: z.string().uuid().optional(), days: z.coerce.number().int().refine((d) => [7, 30, 90, 365].includes(d)).default(30), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+  .refine((q) => !q.from === !q.to && (!q.from || (q.from <= q.to! && (Date.parse(q.to!) - Date.parse(q.from)) / 86400000 <= 800)));
 
 reportsRouter.get('/revenue-services', authorize('reports.view'), async (req, res) => {
   const p = servicesQ.parse(req.query);
   const bf = branchFilter(req, p.branch_id);
   const today = dateOnly(todayVN());
-  const from = dayRange(addDays(today, -(p.days - 1)).toISOString().slice(0, 10)).gte;
-  const to = dayRange(today.toISOString().slice(0, 10)).lt;
+  const from = p.from ? dayRange(p.from).gte : dayRange(addDays(today, -(p.days - 1)).toISOString().slice(0, 10)).gte;
+  const to = p.to ? dayRange(p.to).lt : dayRange(today.toISOString().slice(0, 10)).lt;
   const include = { contract: { select: { id: true, packageName: true, package: { select: { id: true, name: true, category: true, displayGroup: true } } } } } as const;
   const [paid, refunded] = await Promise.all([
     prisma.payment.findMany({ where: { ...bf, status: { in: ['confirmed', 'refunded'] }, confirmedAt: { gte: from, lt: to } }, select: { amount: true, contract: include.contract } }),
