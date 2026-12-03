@@ -47,7 +47,14 @@ type Outcome = { result: 'allowed' | 'denied'; reason: string | null; contract: 
 
 export type Actor = { userId: string | null; ip?: string };
 
+const MERGE_WINDOW_MS = 60 * 60_000;
+
 async function logDenied(actor: Actor, m: Member, branchId: string, reason: string, contract: Contract | null): Promise<Outcome> {
+  const earlier = await prisma.checkin.findFirst({
+    where: { memberId: m.id, result: 'denied', reason, checkedInAt: { gte: new Date(Date.now() - MERGE_WINDOW_MS) } },
+    orderBy: { checkedInAt: 'asc' },
+  });
+  if (earlier) return { result: 'denied', reason, contract, checkinId: earlier.id };
   const c = await prisma.checkin.create({
     data: { memberId: m.id, contractId: contract?.id ?? null, branchId, result: 'denied', reason, createdBy: actor.userId },
   });
@@ -66,6 +73,13 @@ export async function evaluateCheckin(actor: Actor, m: Member, branchId: string)
     include: { contract: true },
   });
   if (inside) return { result: 'allowed', reason: null, contract: inside.contract, checkinId: inside.id };
+
+  const earliest = await prisma.checkin.findFirst({
+    where: { memberId: m.id, result: 'allowed', checkedInAt: { gte: new Date(Date.now() - MERGE_WINDOW_MS) } },
+    orderBy: { checkedInAt: 'asc' },
+    include: { contract: true },
+  });
+  if (earliest) return { result: 'allowed', reason: null, contract: earliest.contract, checkinId: earliest.id };
 
   const contracts = await prisma.contract.findMany({
     where: {
