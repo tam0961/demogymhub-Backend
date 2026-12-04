@@ -244,16 +244,19 @@ contractsRouter.get('/drive-script', authorize('system.manage_settings'), async 
 
 contractsRouter.get('/terms-url', authorize('contracts.read'), async (_req, res) => {
   const row = await prisma.setting.findUnique({ where: { key: TERMS_KEY } });
-  const v = row?.value as { url?: string } | null;
-  res.json({ data: { url: typeof v?.url === 'string' ? v.url : '' } });
+  const v = row?.value as { url?: string; text?: string } | null;
+  res.json({ data: { url: typeof v?.url === 'string' ? v.url : '', text: typeof v?.text === 'string' ? v.text : '' } });
 });
 
 contractsRouter.put('/terms-url', authorize('system.manage_settings'), async (req, res) => {
-  const b = z.object({ url: z.string().trim().max(500).refine((u) => u === '' || /^https?:\/\/\S+$/i.test(u), 'URL phải bắt đầu bằng http:// hoặc https://') }).parse(req.body);
-  const value = { url: b.url } as unknown as Prisma.InputJsonValue;
+  const b = z.object({
+    url: z.string().trim().max(500).refine((u) => u === '' || /^https?:\/\/\S+$/i.test(u), 'URL phải bắt đầu bằng http:// hoặc https://'),
+    text: z.string().max(12000).default(''),
+  }).parse(req.body);
+  const value = { url: b.url, text: b.text } as unknown as Prisma.InputJsonValue;
   await prisma.setting.upsert({ where: { key: TERMS_KEY }, create: { key: TERMS_KEY, value }, update: { value } });
-  await audit(req.auth!.userId, 'contract.terms_url_changed', { url: b.url }, req.ip);
-  res.json({ data: { url: b.url } });
+  await audit(req.auth!.userId, 'contract.terms_url_changed', { url: b.url, text_length: b.text.length }, req.ip);
+  res.json({ data: { url: b.url, text: b.text } });
 });
 
 contractsRouter.get('/pt-staff', authorize('contracts.read'), async (req, res) => {
