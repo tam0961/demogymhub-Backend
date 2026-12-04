@@ -31,7 +31,7 @@ ptAppRouter.get('/contracts', async (req, res) => {
   if (q.q) where.member = { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }] };
   const rows = await prisma.contract.findMany({
     where,
-    include: { member: { select: { id: true, code: true, name: true, phone: true } }, package: { select: { name: true, category: true, displayGroup: true } } },
+    include: { member: { select: { id: true, code: true, name: true, phone: true, faceId: true } }, package: { select: { name: true, category: true, displayGroup: true } } },
     orderBy: { createdAt: 'desc' },
     take: 300,
   });
@@ -54,7 +54,7 @@ ptAppRouter.get('/contracts', async (req, res) => {
       id: c.id,
       code: c.code,
       status: c.status,
-      member: c.member,
+      member: { id: c.member.id, code: c.member.code, name: c.member.name, phone: c.member.phone, face_id: c.member.faceId },
       package_name: c.package.name,
       category: c.package.displayGroup === 'pt_group' ? 'pt_group' : c.package.category,
       sessions_total: c.sessionsTotal,
@@ -73,7 +73,7 @@ ptAppRouter.get('/schedule', async (req, res) => {
   const rows = await prisma.ptSession.findMany({
     where: { ...branchFilter(req), trainerId: me(req), startAt: { gte: dayRange(q.from).gte, lt: dayRange(q.to).lt } },
     include: {
-      member: { select: { id: true, code: true, name: true, phone: true } },
+      member: { select: { id: true, code: true, name: true, phone: true, faceId: true } },
       contract: { select: { code: true, sessionsLeft: true, package: { select: { category: true } } } },
     },
     orderBy: { startAt: 'asc' },
@@ -87,7 +87,7 @@ ptAppRouter.get('/schedule', async (req, res) => {
       status: s.status,
       note: s.note,
       kind: s.contract?.package.category === 'pt_1on2' ? 'pt_1on2' : 'pt_1on1',
-      member: s.member,
+      member: s.member && { id: s.member.id, code: s.member.code, name: s.member.name, phone: s.member.phone, face_id: s.member.faceId },
       contract_code: s.contract?.code ?? null,
       sessions_left: s.contract?.sessionsLeft ?? null,
     })),
