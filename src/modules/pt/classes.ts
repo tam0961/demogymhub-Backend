@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
 import { DATE_RE, dateOnly, dayRange, todayVN, vnDayOf } from '../../lib/dates';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
+import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { authorize } from '../../middlewares/auth';
 import { addEvent, lockContract, ptEligibility, ptUsable, type Tx } from '../contracts/service';
@@ -435,19 +436,47 @@ classesRouter.post('/registrations/:id/cancel', authorize('pt_sessions.cancel'),
   res.json({ data: regToApi(out) });
 });
 
+async function completeClass(id: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockKey(tx, 'class:' + id);
+    const flip = await tx.groupClass.updateMany({ where: { id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date() } });
+    if (flip.count === 0) throw conflict('NOT_SCHEDULED', 'Class is not in scheduled state');
+    await tx.groupRegistration.updateMany({ where: { classId: id, status: 'booked' }, data: { status: 'attended' } });
+    return tx.groupClass.findUniqueOrThrow({ where: { id }, include: classInclude });
+  });
+}
+
+export async function autoCompleteClasses(now = new Date()) {
+  const dayStart = new Date(`${todayVN(now)}T00:00:00+07:00`);
+  const rows = await prisma.groupClass.findMany({ where: { status: 'scheduled', trainerId: { not: null }, startAt: { lt: dayStart } }, select: { id: true } });
+  let done = 0;
+  for (const r of rows) {
+    try {
+      const out = await completeClass(r.id);
+      await audit(null, 'group_class.auto_completed', { after: classToApi(out) }, undefined, r.id);
+      done++;
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'NOT_SCHEDULED') throw e;
+    }
+  }
+  return done;
+}
+
+export function startClassAutoCompleteJob() {
+  const run = () => autoCompleteClasses().catch((e) => logger.error({ err: e }, 'class auto-complete failed'));
+  const timer = setInterval(run, 10 * 60_000);
+  timer.unref();
+  run();
+  return () => clearInterval(timer);
+}
+
 classesRouter.post('/:id/complete', authorize('pt_sessions.complete'), async (req, res) => {
   const cls = await loadClass(req);
   if (ownOnly(req) && cls.trainer?.id !== req.auth!.userId) throw forbidden('Not your class');
   if (!cls.trainer) throw conflict('NO_TRAINER', 'Assign a trainer before completing the class');
   const admin = req.access!.roles.some((r) => LOCK_OVERRIDE_ROLES.includes(r));
   if (!admin && vnDayOf(cls.startAt) !== todayVN()) throw conflict('NOT_TODAY', 'Chỉ hoàn thành được buổi dạy trong ngày hôm đó');
-  const out = await prisma.$transaction(async (tx) => {
-    await lockKey(tx, 'class:' + cls.id);
-    const flip = await tx.groupClass.updateMany({ where: { id: cls.id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date() } });
-    if (flip.count === 0) throw conflict('NOT_SCHEDULED', 'Class is not in scheduled state');
-    await tx.groupRegistration.updateMany({ where: { classId: cls.id, status: 'booked' }, data: { status: 'attended' } });
-    return tx.groupClass.findUniqueOrThrow({ where: { id: cls.id }, include: classInclude });
-  });
+  const out = await completeClass(cls.id);
   await audit(req.auth!.userId, 'group_class.completed', { after: classToApi(out) }, req.ip, cls.id);
   res.json({ data: classToApi(out) });
 });

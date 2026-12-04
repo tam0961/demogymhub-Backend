@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma';
+import { autoCompleteClasses } from '../src/modules/pt/classes';
 import { app, branchId, makeUser, tokenFor } from './helpers';
 
 let nb: string;
@@ -36,6 +37,19 @@ beforeAll(async () => {
 });
 
 describe('PT group package that is a member package', () => {
+  it('auto-completes a class the day after, but not a class still today', async () => {
+    const past = await mkClass();
+    const same = await mkClass();
+    const reg = await register(past);
+    expect(reg.status).toBe(201);
+    await prisma.groupClass.update({ where: { id: past }, data: { startAt: new Date(Date.now() - 36 * 3600000) } });
+    await prisma.groupClass.update({ where: { id: same }, data: { startAt: new Date() } });
+    expect(await autoCompleteClasses()).toBeGreaterThanOrEqual(1);
+    expect((await prisma.groupClass.findUniqueOrThrow({ where: { id: past } })).status).toBe('completed');
+    expect((await prisma.groupRegistration.findUniqueOrThrow({ where: { id: reg.body.data.id } })).status).toBe('attended');
+    expect((await prisma.groupClass.findUniqueOrThrow({ where: { id: same } })).status).toBe('scheduled');
+  });
+
   it('checks in without touching class sessions, then class registration holds and absent loses the session', async () => {
     const ci = await request(app).post('/api/checkins').set(h(reception)).send({ member_id: memberId });
     expect(ci.body.data.result).toBe('allowed');
