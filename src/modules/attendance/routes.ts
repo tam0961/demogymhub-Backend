@@ -88,9 +88,21 @@ const ENROLL_RANGE = /^8\d{6}$/;
 /** Employee number written to the device for people enrolled from DemoGym, in ranges NextX does not use:
  * "8" + 6 digits for HV codes (HV1453 -> 8001453), "9" + 6 digits for any other prefix (GH1000 -> 9001000). */
 export function deviceEmpNo(code: string, faceId: string | null): string {
+  if (faceId) return faceId;
   const digits = code.replace(/\D/g, '');
   if (digits && digits.length <= 6) return `${/^HV/i.test(code) ? '8' : '9'}${digits.padStart(6, '0')}`;
   return faceId ?? code;
+}
+
+/** New face id = YYMM of the member's join month (VN) + 4-digit running number: 26120001 = first customer of Dec 2026. Legacy 7-digit YYMMNNN ids count toward the sequence. */
+export async function nextFaceId(memberId: string): Promise<string> {
+  const m = await prisma.member.findUnique({ where: { id: memberId }, select: { createdAt: true } });
+  const d = new Date((m?.createdAt ?? new Date()).getTime() + 7 * 3_600_000);
+  const prefix = `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  const rows = await prisma.member.findMany({ where: { faceId: { startsWith: prefix } }, select: { faceId: true } });
+  let max = 0;
+  for (const r of rows) if (r.faceId && /^\d{7,8}$/.test(r.faceId)) max = Math.max(max, Number(r.faceId.slice(4)));
+  return `${prefix}${String(max + 1).padStart(4, '0')}`;
 }
 
 export async function findMemberForScan(emp: string) {
@@ -351,7 +363,7 @@ attendanceRouter.post('/face-jobs', authorize('members.update'), async (req, res
   const devices = await prisma.staffDevice.findMany({ where: { branchId: m.branchId }, select: { id: true } });
   if (!devices.length) throw conflict('NO_DEVICE', 'No attendance device for this branch');
   if (!m.faceId) {
-    const emp = deviceEmpNo(m.code, null);
+    const emp = await nextFaceId(m.id);
     const taken = await prisma.member.findFirst({ where: { faceId: emp, id: { not: m.id } }, select: { id: true } });
     if (taken) throw conflict('FACE_ID_TAKEN', 'Device number already used by another member');
     await prisma.member.update({ where: { id: m.id }, data: { faceId: emp } });
