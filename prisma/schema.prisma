@@ -557,6 +557,8 @@ model PtSession {
   source      String          @default("manual")
   note        String?
   completedAt DateTime?       @map("completed_at") @db.Timestamptz
+  customerSignature String?   @map("customer_signature")
+  customerSignedAt  DateTime? @map("customer_signed_at") @db.Timestamptz
   createdBy   String?         @map("created_by") @db.Uuid
   createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz

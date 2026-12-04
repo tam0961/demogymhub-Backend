@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { audit } from '../../lib/audit';
 import { badRequest } from '../../lib/errors';
@@ -11,9 +11,26 @@ import { appsScriptCode, driveReady, ensureSecret, getReportCfg, publicReportCfg
 import { previousMonthVN } from '../monthlyreport/data';
 import { createReportPdf, publishReport } from '../monthlyreport/service';
 import { branchAllowed } from '../rbac/service';
-import { getZns, publicZns, saveZns, sendZns, sendExpiryReminders, sendPaymentReminders, SAMPLE_VARS, ZNS_EVENTS } from './service';
+import { finishOauth, startOauth, unlinkZalo } from './oauth';
+import { getZnsTemplateParams, getZns, listZnsTemplates, publicZns, saveZns, sendZns, sendExpiryReminders, sendPaymentReminders, SAMPLE_VARS, ZNS_EVENTS } from './service';
 
 export const zaloRouter = Router();
+export const zaloOauthRouter = Router();
+
+const redirectUriOf = (req: Request) => `${req.protocol}://${req.get('host')}/api/zalo/oauth/callback`;
+
+zaloOauthRouter.get('/callback', async (req, res) => {
+  const back = (q: Record<string, string>) => res.redirect('/settings/zns?' + new URLSearchParams(q).toString());
+  const { code, state, oa_id: oaId } = req.query as Record<string, string | undefined>;
+  if (!code || !state) return back({ zalo: 'error', msg: 'Zalo không trả mã cấp quyền (đã hủy hoặc Callback URL chưa đúng)' });
+  try {
+    const done = await finishOauth(state, code, oaId ?? '');
+    await audit(done.userId, 'zns.linked', { oa_id: done.oaId }, req.ip);
+    return back({ zalo: 'ok' });
+  } catch (e) {
+    return back({ zalo: 'error', msg: e instanceof Error ? e.message : 'Liên kết thất bại' });
+  }
+});
 zaloRouter.use(authenticate, authorize('system.manage_settings'));
 
 const eventSchema = z.object({
@@ -32,13 +49,51 @@ const configSchema = z.object({
   events: z.partialRecord(z.enum(ZNS_EVENTS), eventSchema),
 });
 
-zaloRouter.get('/config', async (_req, res) => {
+zaloRouter.get('/config', async (req, res) => {
+  res.json({ data: { ...publicZns(await getZns()), redirect_uri: redirectUriOf(req) } });
+});
+
+zaloRouter.post('/oauth/start', async (req, res) => {
+  try {
+    res.json({ data: { url: await startOauth(redirectUriOf(req), req.auth!.userId) } });
+  } catch (e) {
+    if (e instanceof Error && e.message === 'APP_NOT_SET') throw badRequest('APP_NOT_SET', 'Nhập và lưu App ID và Secret key trước khi liên kết');
+    throw e;
+  }
+});
+
+const zaloFail = (e: unknown): never => {
+  if (e instanceof Error && e.message === 'NOT_LINKED') throw badRequest('NOT_LINKED', 'Liên kết Zalo trước khi lấy danh sách mẫu tin');
+  throw badRequest('ZALO_ERROR', e instanceof Error ? e.message : 'Zalo error');
+};
+
+zaloRouter.get('/templates', async (_req, res) => {
+  try {
+    res.json({ data: await listZnsTemplates() });
+  } catch (e) {
+    zaloFail(e);
+  }
+});
+
+zaloRouter.get('/templates/:id', async (req, res) => {
+  const id = z.string().regex(/^\w{1,40}$/).parse(req.params.id);
+  try {
+    res.json({ data: await getZnsTemplateParams(id) });
+  } catch (e) {
+    zaloFail(e);
+  }
+});
+
+zaloRouter.post('/oauth/unlink', async (req, res) => {
+  await unlinkZalo();
+  await audit(req.auth!.userId, 'zns.unlinked', {}, req.ip);
   res.json({ data: publicZns(await getZns()) });
 });
 
 zaloRouter.put('/config', async (req, res) => {
   const b = configSchema.parse(req.body);
   const cfg = await getZns();
+  if (cfg.appId && b.app_id !== cfg.appId) Object.assign(cfg, { accessToken: '', refreshToken: '', oaId: '', authError: '' });
   cfg.appId = b.app_id;
   cfg.oaId = b.oa_id;
   cfg.testPhone = b.test_phone;

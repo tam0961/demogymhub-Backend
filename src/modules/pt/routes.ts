@@ -236,8 +236,11 @@ ptRouter.post('/sessions/:id/assign', async (req, res) => {
   res.json({ data: toApi(updated.first), ...(updated.second && { partner: toApi(updated.second) }) });
 });
 
+const completeSchema = z.object({ signature: z.string().startsWith('data:image/png;base64,').max(400000).nullish() }).default({});
+
 ptRouter.post('/sessions/:id/complete', authorize('pt_sessions.complete'), async (req, res) => {
   const s = await loadSession(req);
+  const cb = completeSchema.parse(req.body);
   if (ownOnly(req) && s.trainerId !== req.auth!.userId) throw forbidden('Not your session');
   if (!s.memberId) throw conflict('NO_MEMBER', 'Assign a member before completing the session');
   if (!req.access!.roles.some((r) => CANCEL_OVERRIDE_ROLES.includes(r)) && vnDayOf(s.startAt) !== todayVN()) throw conflict('NOT_TODAY', 'Chỉ hoàn thành được buổi dạy trong ngày hôm đó');
@@ -245,7 +248,7 @@ ptRouter.post('/sessions/:id/complete', authorize('pt_sessions.complete'), async
   if (s.contractId && !elig.eligible) throw conflict('NOT_ELIGIBLE', 'Member package or PT package is no longer usable');
   const done = await prisma.$transaction(async (tx) => {
     if (s.contractId) await lockContract(tx, s.contractId);
-    const flip = await tx.ptSession.updateMany({ where: { id: s.id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date() } });
+    const flip = await tx.ptSession.updateMany({ where: { id: s.id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date(), ...(cb.signature ? { customerSignature: cb.signature, customerSignedAt: new Date() } : {}) } });
     if (flip.count === 0) throw conflict('NOT_SCHEDULED', 'Session is not in scheduled state');
     if (s.contractId) {
       const c = await tx.contract.findUniqueOrThrow({ where: { id: s.contractId } });
@@ -314,6 +317,14 @@ ptRouter.patch('/sessions/:id', authorize('pt_sessions.create'), async (req, res
   });
   await audit(req.auth!.userId, 'pt_session.updated', { before: toApi(s), after: toApi(out) }, req.ip, s.id);
   res.json({ data: toApi(out) });
+});
+
+ptRouter.patch('/sessions/:id/note', authorize('pt_sessions.create'), async (req, res) => {
+  const s = await loadSession(req);
+  const b = z.object({ note: z.string().trim().max(500).nullable() }).parse(req.body);
+  await prisma.ptSession.update({ where: { id: s.id }, data: { note: b.note || null } });
+  await audit(req.auth!.userId, 'pt_session.note_updated', { before: s.note, after: b.note || null }, req.ip, s.id);
+  res.json({ data: { id: s.id } });
 });
 
 const FREE_CANCEL_MIN = 90;

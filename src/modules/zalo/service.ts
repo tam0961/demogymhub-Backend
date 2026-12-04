@@ -19,6 +19,7 @@ export interface ZnsCfg {
   accessToken: string;
   refreshToken: string;
   testPhone: string;
+  authError: string;
   events: Record<ZnsEvent, EventCfg>;
 }
 
@@ -31,6 +32,7 @@ const fresh = (): ZnsCfg => ({
   accessToken: '',
   refreshToken: '',
   testPhone: '',
+  authError: '',
   events: { new_contract: blank(), payment_due: blank([3, 0]), expiring: blank([30, 14, 7]), pt_signed: blank() },
 });
 
@@ -56,6 +58,8 @@ export function publicZns(cfg: ZnsCfg) {
     has_secret_key: !!cfg.secretKey,
     has_access_token: !!cfg.accessToken,
     has_refresh_token: !!cfg.refreshToken,
+    linked: !!cfg.accessToken && !!cfg.refreshToken,
+    auth_error: cfg.authError,
     events: Object.fromEntries(
       ZNS_EVENTS.map((k) => [k, { enabled: cfg.events[k].enabled, template_id: cfg.events[k].templateId, days: cfg.events[k].days, params: cfg.events[k].params }]),
     ),
@@ -86,9 +90,14 @@ async function refreshToken(cfg: ZnsCfg): Promise<boolean> {
     body: new URLSearchParams({ refresh_token: cfg.refreshToken, app_id: cfg.appId, grant_type: 'refresh_token' }),
   });
   const j = (await res.json().catch(() => ({}))) as ZaloReply;
-  if (!j.access_token) return false;
+  if (!j.access_token) {
+    cfg.authError = `Zalo từ chối làm mới token: ${j.message ?? j.error ?? res.status}. Hãy bấm Liên kết Zalo lại.`;
+    await saveZns(cfg);
+    return false;
+  }
   cfg.accessToken = j.access_token;
   if (j.refresh_token) cfg.refreshToken = j.refresh_token;
+  cfg.authError = '';
   await saveZns(cfg);
   return true;
 }
@@ -105,6 +114,41 @@ async function callZns(cfg: ZnsCfg, body: object): Promise<ZaloReply> {
   let j = await go();
   if ((j.error === -124 || j.error === -216) && (await refreshToken(cfg))) j = await go();
   return j;
+}
+
+async function zaloGet<T>(cfg: ZnsCfg, url: string): Promise<T & ZaloReply> {
+  const go = async () => {
+    const res = await fetch(url, { headers: { access_token: cfg.accessToken } });
+    return (await res.json().catch(() => ({ error: -1, message: `HTTP ${res.status}` }))) as T & ZaloReply;
+  };
+  let j = await go();
+  if ((j.error === -124 || j.error === -216) && (await refreshToken(cfg))) j = await go();
+  return j;
+}
+
+export interface ZnsTemplate { id: string; name: string; status: string }
+export interface ZnsTemplateParam { name: string; required: boolean; type: string }
+
+export async function listZnsTemplates(): Promise<ZnsTemplate[]> {
+  const cfg = await getZns();
+  if (!cfg.accessToken) throw new Error('NOT_LINKED');
+  const out: ZnsTemplate[] = [];
+  for (let offset = 0; offset < 500; offset += 100) {
+    const j = await zaloGet<{ data?: { templateId: number | string; templateName: string; status: string }[] }>(cfg, `https://business.openapi.zalo.me/template/all?offset=${offset}&limit=100`);
+    if (j.error !== 0) throw new Error(`${j.error ?? ''} ${j.message ?? 'Zalo error'}`.trim());
+    const rows = j.data ?? [];
+    for (const r of rows) out.push({ id: String(r.templateId), name: r.templateName, status: r.status });
+    if (rows.length < 100) break;
+  }
+  return out;
+}
+
+export async function getZnsTemplateParams(id: string): Promise<ZnsTemplateParam[]> {
+  const cfg = await getZns();
+  if (!cfg.accessToken) throw new Error('NOT_LINKED');
+  const j = await zaloGet<{ data?: { listParams?: { name: string; require?: boolean; type?: string }[] } }>(cfg, `https://business.openapi.zalo.me/template/info/v2?template_id=${encodeURIComponent(id)}`);
+  if (j.error !== 0) throw new Error(`${j.error ?? ''} ${j.message ?? 'Zalo error'}`.trim());
+  return (j.data?.listParams ?? []).map((p) => ({ name: p.name, required: p.require !== false, type: p.type ?? '' }));
 }
 
 export interface SendArgs {

@@ -27,7 +27,7 @@ import { leadsInboxRouter } from './modules/leads/inbox';
 import { leadsRouter } from './modules/leads/routes';
 import { shiftsRouter } from './modules/shifts/routes';
 import { sheetSyncRouter } from './modules/sheetsync/routes';
-import { zaloRouter } from './modules/zalo/routes';
+import { zaloOauthRouter, zaloRouter } from './modules/zalo/routes';
 import { mkPublicRouter } from './modules/marketing/auto-routes';
 import { marketingRouter, sheetsRouter } from './modules/marketing/routes';
 import { printRouter } from './modules/printing/routes';
@@ -112,6 +112,7 @@ export function createApp() {
   app.use('/api/mk', mkPublicRouter);
   app.use('/api/leads', leadsInboxRouter);
   app.use('/api/leads', leadsRouter);
+  app.use('/api/zalo/oauth', zaloOauthRouter);
   app.use('/api/zalo', zaloRouter);
   app.use('/api/sheetsync', sheetSyncRouter);
   app.use('/api/marketing', marketingRouter);
