@@ -21,3 +21,19 @@ export async function queueFaceJobs(member: { id: string; code: string; branchId
     return 0;
   }
 }
+
+/** After a contract is activated: a member who already has a face id gets the new farthest end date pushed to the devices of their branch. */
+export async function queueValidityJobs(memberId: string, userId: string, ip?: string): Promise<number> {
+  try {
+    const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, branchId: true, faceId: true } });
+    if (!m?.faceId) return 0;
+    const devices = await prisma.staffDevice.findMany({ where: { branchId: m.branchId }, select: { id: true } });
+    if (!devices.length) return 0;
+    await prisma.faceJob.updateMany({ where: { memberId: m.id, kind: 'validity', status: { in: ['pending', 'claimed'] } }, data: { status: 'failed', message: 'Replaced by a newer request', finishedAt: new Date() } });
+    await Promise.all(devices.map((d) => prisma.faceJob.create({ data: { deviceId: d.id, memberId: m.id, kind: 'validity', createdBy: userId } })));
+    await audit(userId, 'face.validity_requested', { member_id: m.id, devices: devices.length }, ip, m.id);
+    return devices.length;
+  } catch {
+    return 0;
+  }
+}

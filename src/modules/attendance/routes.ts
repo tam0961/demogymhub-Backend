@@ -95,6 +95,11 @@ export function deviceEmpNo(code: string, faceId: string | null): string {
 }
 
 /** New face id = YYMM of the member's join month (VN) + 4-digit running number: 26120001 = first customer of Dec 2026. Legacy 7-digit YYMMNNN ids count toward the sequence. */
+/** The device keeps a member valid until the last contract's end date. */
+export function deviceValidTo(end: Date | null | undefined): string | null {
+  return end ? end.toISOString().slice(0, 10) : null;
+}
+
 export async function nextFaceId(memberId: string): Promise<string> {
   const m = await prisma.member.findUnique({ where: { id: memberId }, select: { createdAt: true } });
   const d = new Date((m?.createdAt ?? new Date()).getTime() + 7 * 3_600_000);
@@ -193,14 +198,15 @@ attendancePublicRouter.get('/jobs/:key', async (req, res) => {
   for (const j of jobs) {
     await prisma.faceJob.update({ where: { id: j.id }, data: { status: 'claimed', claimedAt: new Date() } });
     const m = await prisma.member.findUnique({ where: { id: j.memberId }, select: { code: true, name: true, faceId: true } });
-    const photo = await prisma.memberPhoto.findUnique({ where: { memberId: j.memberId } });
+    const photo = j.kind === 'validity' ? null : await prisma.memberPhoto.findUnique({ where: { memberId: j.memberId } });
     const last = await prisma.contract.findFirst({ where: { memberId: j.memberId, status: { in: ['active', 'frozen'] }, endDate: { not: null } }, orderBy: { endDate: 'desc' }, select: { endDate: true } });
     if (!m) continue;
     out.push({
       id: j.id,
+      kind: j.kind,
       employee_no: deviceEmpNo(m.code, m.faceId),
       name: m.name,
-      valid_to: last?.endDate ? last.endDate.toISOString().slice(0, 10) : null,
+      valid_to: deviceValidTo(last?.endDate),
       photo: photo ? Buffer.from(photo.data).toString('base64') : null,
     });
   }

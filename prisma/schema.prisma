@@ -813,6 +813,7 @@ model FaceJob {
   deviceId   String    @map("device_id") @db.Uuid
   memberId   String    @map("member_id") @db.Uuid
   status     String    @default("pending")
+  kind       String    @default("enroll")
   message    String?
   claimedAt  DateTime? @map("claimed_at") @db.Timestamptz
   finishedAt DateTime? @map("finished_at") @db.Timestamptz
