@@ -12,6 +12,8 @@ const WINDOW = 75;
 const HOURLY = [12 * 60, 15 * 60, 18 * 60 + 30];
 const REPEAT = 30;
 const STATE_KEY = 'zalobot_clean';
+const CLOSING_AT = 21 * 60 + 30;
+const CLOSING_AT_SUN = 19 * 60 + 30;
 
 interface CleanState {
   date: string;
@@ -101,6 +103,10 @@ export async function runCleanReminders(cfg: BotCfg, deps: CleanDeps, now: { dat
         await deps.say(renderTpl(tpl.late, vars(cfg, { ca: name, deadline: hhmm(at + WINDOW), date: dm })));
       }
     }
+  }
+  const closeAt = new Date(`${now.date}T00:00:00Z`).getUTCDay() === 0 ? CLOSING_AT_SUN : CLOSING_AT;
+  if (inWin(closeAt) && (await deps.once(`cleanclose:${now.date}`))) {
+    await deps.say(renderTpl(tpl.closing, vars(cfg, { date: dm })));
   }
   for (const h of HOURLY) {
     const key = `h${h}`;

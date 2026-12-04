@@ -67,6 +67,21 @@ describe('cleaning bot', () => {
     expect(late[0]).toContain('18:00');
   });
 
+  it('sends the closing message at 21:30 Monday to Saturday and 19:30 on Sunday, once a day', async () => {
+    sent.length = 0;
+    await runCleanReminders(cfgOn(), deps, at('2031-03-15', 21, 29));
+    expect(sent.filter((t) => t.includes('CUỐI NGÀY'))).toHaveLength(0);
+    await runCleanReminders(cfgOn(), deps, at('2031-03-15', 21, 31));
+    await runCleanReminders(cfgOn(), deps, at('2031-03-15', 21, 35));
+    expect(sent.filter((t) => t.includes('CUỐI NGÀY 15/03'))).toHaveLength(1);
+    await runCleanReminders(cfgOn(), deps, at('2031-03-16', 19, 31));
+    expect(sent.filter((t) => t.includes('CUỐI NGÀY 16/03'))).toHaveLength(1);
+    await runCleanReminders(cfgOn(), deps, at('2031-03-16', 21, 31));
+    expect(sent.filter((t) => t.includes('CUỐI NGÀY 16/03'))).toHaveLength(1);
+    await runCleanReminders(cfgOn(), deps, at('2031-03-17', 19, 31));
+    expect(sent.filter((t) => t.includes('CUỐI NGÀY 17/03'))).toHaveLength(0);
+  });
+
   it('sends the hourly reminder and stays silent when off or unconfigured', async () => {
     sent.length = 0;
     await runCleanReminders(cfgOn({ cleanOn: false }), deps, at('2031-03-20', 12, 1));

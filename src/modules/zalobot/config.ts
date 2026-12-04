@@ -21,7 +21,7 @@ export interface BotCfg {
   shootTpl: Partial<Record<ShootTplKey, string>>;
 }
 
-export const CLEAN_TPL_KEYS = ['morning', 'afternoon', 'leaf', 'hourly', 'done', 'late'] as const;
+export const CLEAN_TPL_KEYS = ['morning', 'afternoon', 'leaf', 'hourly', 'done', 'late', 'closing'] as const;
 export type CleanTplKey = (typeof CLEAN_TPL_KEYS)[number];
 
 const COMMON = ['Kiểm tra vệ sinh máy móc của phòng', 'Sắp xếp tạ ngăn lắp', 'Kiểm tra vệ sinh toilet nam, nữ (đặc biệt: tóc, nước)', 'Châm giấy, bông ráy tai, dây thun cột tóc trong toilet'];
@@ -42,6 +42,13 @@ const HOW = 'Làm xong nhắn "xong" (nhớ tag "{bot}") để bot ghi nhận.';
 const lines = (...l: string[]) => l.join(NL);
 const head = (ca: string) => lines(`🧹 CHECK LIST ${ca}`, 'Anh/Chị thực hiện kiểm tra theo các mục và xác nhận lại em trước {deadline}', '');
 
+const CLOSING = [
+  'Tắt đèn, máy lạnh, quạt ở các khu vực không còn người tập',
+  'Dẹp tạ gọn gàng, lau máy chạy bộ',
+  'Kiểm tra toilet nam, nữ, tắt vòi nước',
+  'Khóa cửa ban công, cửa chính, mang xe máy vào trong',
+];
+
 export const CLEAN_TPL_DEFAULT: Record<CleanTplKey, string> = {
   morning: lines(head('CA SÁNG'), numbered(MORNING), '', HOW),
   afternoon: lines(head('CA CHIỀU'), numbered(AFTERNOON), '', HOW),
@@ -49,6 +56,7 @@ export const CLEAN_TPL_DEFAULT: Record<CleanTplKey, string> = {
   hourly: lines('🧹 NHẮC VỆ SINH ĐỊNH KỲ', '1/ Kiểm tra vệ sinh toilet nam, nữ (đặc biệt: tóc, nước)', '2/ Dẹp tạ gọn gàng', '', HOW),
   done: '✅ {name} đã xác nhận xong {ca} lúc {time}',
   late: '⚠️ {ca} đã quá hạn xác nhận ({deadline}) mà chưa ai nhắn "xong". Anh Chị làm xong nhắn "xong" giúp em, nhớ tag "{bot}" ạ.',
+  closing: lines('🌙 NHẮC VỆ SINH CUỐI NGÀY {date}', 'Anh/Chị kiểm tra trước khi đóng cửa:', numbered(CLOSING), '', 'Có gì bất thường anh/chị nhắn vào nhóm giúp em ạ.'),
 };
 
 export interface SeenChat {
