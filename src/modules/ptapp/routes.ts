@@ -26,6 +26,18 @@ const date = z.string().regex(DATE_RE);
 const OFF_TRACK_DAYS = 14;
 const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'] as const;
 
+ptAppRouter.get('/members/:id/photo', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const owns = await prisma.contract.findFirst({ where: { memberId: id, ptUserId: me(req) }, select: { id: true } });
+  if (!owns) throw notFound('Photo not found');
+  const photo = await prisma.memberPhoto.findUnique({ where: { memberId: id } });
+  if (!photo) throw notFound('Photo not found');
+  res.setHeader('Content-Type', photo.contentType);
+  res.setHeader('Cache-Control', req.query.v ? 'private, max-age=31536000, immutable' : 'private, no-cache');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(Buffer.from(photo.data));
+});
+
 ptAppRouter.get('/contracts', async (req, res) => {
   const q = z.object({ status: z.string().optional(), q: z.string().optional() }).parse(req.query);
   const where: Prisma.ContractWhereInput = { ...branchFilter(req), ptUserId: me(req), package: { OR: [{ category: { in: [...PT_CATEGORIES] } }, { displayGroup: 'pt_group' }] } };
@@ -33,7 +45,7 @@ ptAppRouter.get('/contracts', async (req, res) => {
   if (q.q) where.member = { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }] };
   const rows = await prisma.contract.findMany({
     where,
-    include: { member: { select: { id: true, code: true, name: true, phone: true, faceId: true } }, package: { select: { name: true, category: true, displayGroup: true } } },
+    include: { member: { select: { id: true, code: true, name: true, phone: true, faceId: true, photo: { select: { updatedAt: true } } } }, package: { select: { name: true, category: true, displayGroup: true } } },
     orderBy: { createdAt: 'desc' },
     take: 300,
   });
@@ -56,7 +68,7 @@ ptAppRouter.get('/contracts', async (req, res) => {
       id: c.id,
       code: c.code,
       status: c.status,
-      member: { id: c.member.id, code: c.member.code, name: c.member.name, phone: c.member.phone, face_id: c.member.faceId },
+      member: { id: c.member.id, code: c.member.code, name: c.member.name, phone: c.member.phone, face_id: c.member.faceId, has_photo: !!c.member.photo, photo_version: c.member.photo ? c.member.photo.updatedAt.getTime() : null },
       package_name: c.package.name,
       category: c.package.displayGroup === 'pt_group' ? 'pt_group' : c.package.category,
       sessions_total: c.sessionsTotal,
