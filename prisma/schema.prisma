@@ -615,6 +615,7 @@ model GroupClass {
   startAt     DateTime         @map("start_at") @db.Timestamptz
   endAt       DateTime         @map("end_at") @db.Timestamptz
   capacity    Int              @default(3)
+  locked      Boolean          @default(false)
   status      GroupClassStatus @default(scheduled)
   completedAt DateTime?        @map("completed_at") @db.Timestamptz
   createdBy   String?          @map("created_by") @db.Uuid

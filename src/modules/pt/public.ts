@@ -41,7 +41,7 @@ publicRouter.get('/classes', async (req, res) => {
   const now = new Date();
   const week = visibleWeek(now);
   const rows = await prisma.groupClass.findMany({
-    where: { branchId: branch.id, status: 'scheduled', startAt: { gte: dayRange(week.from).gte, lt: dayRange(week.to).lt } },
+    where: { branchId: branch.id, status: 'scheduled', locked: false, startAt: { gte: dayRange(week.from).gte, lt: dayRange(week.to).lt } },
     include: { registrations: { where: { status: { in: ['booked', 'attended', 'absent'] } }, select: { id: true } } },
     orderBy: { startAt: 'asc' },
   });

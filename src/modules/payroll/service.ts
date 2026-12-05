@@ -91,7 +91,7 @@ export interface Preview {
   totals: Record<string, number | boolean>;
 }
 
-export async function computePreview(month: string, branchId?: string, out?: { sessionPayByKey: Map<string, number> }): Promise<Preview> {
+export async function computePreview(month: string, branchId?: string, out?: { sessionPayByKey: Map<string, number>; sessionMakeupByKey?: Map<string, number> }): Promise<Preview> {
   const settings = await getPayrollSettings();
   const { from, to } = monthRange(month);
 
@@ -110,49 +110,75 @@ export async function computePreview(month: string, branchId?: string, out?: { s
   };
   const cur = await revenueOf(month);
 
-  // 60% part: per taught 1-1 session, per contract
+  // 60% part: per taught 1-1 session, unit price = thuc thu at teaching time / total sessions; later payments are topped up in the month they arrive
+  const monthPayContracts = await prisma.payment.findMany({
+    where: { ...inRangeWhere(from, to), contract: { package: { category: { in: ['pt_1on1', 'pt_1on2'] } }, sessionsTotal: { gt: 0 } } },
+    select: { contractId: true },
+    distinct: ['contractId'],
+  });
+  const contractIds = [...new Set(monthPayContracts.map((p) => p.contractId).filter((x): x is string => !!x))];
   const sessions = await prisma.ptSession.findMany({
     where: {
       status: 'completed',
       contractId: { not: null },
-      OR: [{ completedAt: { gte: from, lt: to } }, { completedAt: null, startAt: { gte: from, lt: to } }],
+      OR: [
+        { completedAt: { gte: from, lt: to } },
+        { completedAt: null, startAt: { gte: from, lt: to } },
+        ...(contractIds.length ? [{ contractId: { in: contractIds }, OR: [{ completedAt: { lt: from } }, { completedAt: null, startAt: { lt: from } }] }] : []),
+      ],
     },
     select: {
       trainerId: true,
       contractId: true,
+      startAt: true,
+      completedAt: true,
       contract: { select: { id: true, ptUserId: true, sessionsTotal: true, createdAt: true, package: { select: { category: true } } } },
     },
   });
-  const taught = new Map<string, Map<string, number>>();
   const contracts = new Map<string, NonNullable<(typeof sessions)[number]['contract']>>();
   for (const s of sessions) {
     const c = s.contract;
     if (!c || !PT_CATEGORIES.includes(c.package.category) || !c.sessionsTotal || c.sessionsTotal <= 0) continue;
     contracts.set(c.id, c);
-    const byContract = taught.get(s.trainerId) ?? new Map<string, number>();
-    byContract.set(c.id, (byContract.get(c.id) ?? 0) + 1);
-    taught.set(s.trainerId, byContract);
   }
-  const paidToDate = new Map<string, number>();
+  const epoch = new Date(0);
+  const payLog = new Map<string, PayLike[]>();
   if (contracts.size) {
-    const epoch = new Date(0);
     const pays = await prisma.payment.findMany({
       where: { contractId: { in: [...contracts.keys()] }, ...inRangeWhere(epoch, to) },
       select: { contractId: true, amount: true, status: true, confirmedAt: true, refundedAt: true },
     });
-    for (const p of pays) if (p.contractId) add(paidToDate, p.contractId, contribution(p, epoch, to));
+    for (const p of pays) if (p.contractId) payLog.set(p.contractId, [...(payLog.get(p.contractId) ?? []), p]);
   }
+  const paidBy = (cid: string, t: Date) => (payLog.get(cid) ?? []).reduce((a, p) => a + contribution(p, epoch, t), 0);
   const sessionPay = new Map<string, number>();
+  const sessionMakeup = new Map<string, number>();
   const sessionCount = new Map<string, number>();
-  for (const [trainerId, byContract] of taught) {
-    for (const [cid, n] of byContract) {
-      const c = contracts.get(cid)!;
+  const unitCache = new Map<string, number>();
+  for (const s of sessions) {
+    const c = contracts.get(s.contractId ?? '');
+    if (!c) continue;
+    const when = s.completedAt ?? s.startAt;
+    let k = unitCache.get(c.id);
+    if (k === undefined) {
       const rev = await revenueOf(monthOf(c.createdAt));
-      const rate = flatRate(rev.ptByAttr.get(c.ptUserId ?? trainerId) ?? 0, settings.ptTiers);
-      const perSession = (settings.ptSessionShare * (rate / 100) * (paidToDate.get(cid) ?? 0)) / c.sessionsTotal!;
-      add(sessionPay, trainerId, perSession * n);
-      out?.sessionPayByKey.set(`${trainerId}|${cid}`, perSession * n);
-      add(sessionCount, trainerId, n);
+      k = (settings.ptSessionShare * (flatRate(rev.ptByAttr.get(c.ptUserId ?? s.trainerId) ?? 0, settings.ptTiers) / 100)) / c.sessionsTotal!;
+      unitCache.set(c.id, k);
+    }
+    const atTeach = paidBy(c.id, when);
+    const endOfMonth = paidBy(c.id, to);
+    const inMonth = when >= from;
+    if (inMonth) {
+      add(sessionPay, s.trainerId, k * atTeach);
+      out?.sessionPayByKey.set(`${s.trainerId}|${c.id}`, (out.sessionPayByKey.get(`${s.trainerId}|${c.id}`) ?? 0) + k * atTeach);
+      add(sessionCount, s.trainerId, 1);
+    }
+    const base = inMonth ? atTeach : paidBy(c.id, from);
+    const makeup = k * (endOfMonth - base);
+    if (makeup) {
+      add(sessionMakeup, s.trainerId, makeup);
+      const mk = out?.sessionMakeupByKey;
+      if (mk) mk.set(`${s.trainerId}|${c.id}`, (mk.get(`${s.trainerId}|${c.id}`) ?? 0) + makeup);
     }
   }
 
@@ -176,6 +202,7 @@ export async function computePreview(month: string, branchId?: string, out?: { s
           gymMemberTotal: cur.memberTotal,
           ptSales: cur.ptByAttr.get(p.userId) ?? 0,
           ptSessionPay: sessionPay.get(p.userId) ?? 0,
+          ptSessionMakeup: sessionMakeup.get(p.userId) ?? 0,
           ptSessionsTaught: sessionCount.get(p.userId) ?? 0,
           groupClasses: classCount.get(p.userId) ?? 0,
           penalty: adjustments.get(p.userId)?.penalty ?? 0,

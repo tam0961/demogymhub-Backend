@@ -91,6 +91,23 @@ describe('public class booking', () => {
     expect(reg.source).toBe('web');
   });
 
+  it('a locked class is hidden and refuses web booking until it is unlocked', async () => {
+    const owner = await tokenFor((await makeUser(`lock${u()}@t.local`, 'owner', null)).email);
+    const cls = await mkClass(20, 3);
+    const fresh = await mkMember(2);
+    const lock = (locked: boolean) => request(app).post(`/api/pt/classes/${cls.id}/lock`).set({ Authorization: `Bearer ${owner}` }).send({ locked });
+    const listed = async () => (await request(app).get('/api/public/classes').query({ branch: 'nb' })).body.data.sessions.some((s: { id: string }) => s.id === cls.id);
+    expect(await listed()).toBe(true);
+    expect((await lock(true)).body.data.locked).toBe(true);
+    expect(await listed()).toBe(false);
+    const blocked = await request(app).post('/api/public/book').send({ phone: fresh.member.phone, class_ids: [cls.id] });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.failed).toEqual([{ class_id: cls.id, reason: 'closed' }]);
+    expect((await lock(false)).body.data.locked).toBe(false);
+    expect(await listed()).toBe(true);
+    expect((await request(app).post('/api/public/book').send({ phone: fresh.member.phone, class_ids: [cls.id] })).status).toBe(201);
+  });
+
   it('refuses more than five sessions', async () => {
     const ids = [0, 1, 2, 3, 4, 5].map((i) => `00000000-0000-4000-8000-00000000000${i}`);
     expect((await request(app).post('/api/public/book').send({ phone: memberPhone, class_ids: ids })).status).toBe(400);
