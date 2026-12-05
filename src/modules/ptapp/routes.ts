@@ -88,7 +88,7 @@ ptAppRouter.get('/schedule', async (req, res) => {
     where: { ...branchFilter(req), trainerId: me(req), startAt: { gte: dayRange(q.from).gte, lt: dayRange(q.to).lt } },
     include: {
       member: { select: { id: true, code: true, name: true, phone: true, faceId: true } },
-      contract: { select: { code: true, sessionsLeft: true, package: { select: { category: true } } } },
+      contract: { select: { code: true, sessionsLeft: true, package: { select: { name: true, category: true } } } },
     },
     orderBy: { startAt: 'asc' },
     take: 500,
@@ -104,6 +104,7 @@ ptAppRouter.get('/schedule', async (req, res) => {
       member: s.member && { id: s.member.id, code: s.member.code, name: s.member.name, phone: s.member.phone, face_id: s.member.faceId },
       contract_code: s.contract?.code ?? null,
       sessions_left: s.contract?.sessionsLeft ?? null,
+      package_name: s.contract?.package.name ?? null,
     })),
   });
 });
