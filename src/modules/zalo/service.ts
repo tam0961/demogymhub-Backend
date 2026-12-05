@@ -198,15 +198,21 @@ export async function sendZns(a: SendArgs): Promise<{ status: 'sent' | 'failed' 
 
 export const SAMPLE_VARS: Record<string, string> = {
   customer_name: 'Nguyen Van A',
+  customer_tel: '0903123456',
+  member_code: 'HV0001',
   contract_code: 'HD-0001',
   package_name: 'Goi 3 thang',
   end_date: '31/12/2026',
   days_left: '7',
   amount_due: '5.000.000',
+  start_date: '01/10/2026',
+  total_amount: '5.000.000',
+  paid_amount: '2.000.000',
   due_date: '31/12/2026',
   pt_name: 'PT Khanh',
   session_time: '18:00 19/11/2026',
   sessions_left: '12',
+  session_no: '3',
   gym_name: 'TH Gym',
 };
 
@@ -220,7 +226,7 @@ export async function notifyContract(contractId: string) {
       dedupeKey: `${event}:${c.id}`,
       memberId: c.memberId,
       phone: c.member.phone,
-      vars: { customer_name: c.member.name, contract_code: c.code, package_name: c.packageName ?? c.package.name, end_date: fmtVN(c.endDate), gym_name: 'TH Gym' },
+      vars: { customer_name: c.member.name, customer_tel: c.member.phone, member_code: c.member.code, contract_code: c.code, package_name: c.packageName ?? c.package.name, start_date: fmtVN(c.startDate), end_date: fmtVN(c.endDate), total_amount: fmtMoney(c.totalAmount), paid_amount: fmtMoney(c.paidAmount), gym_name: 'TH Gym' },
     });
   } catch (e) {
     logger.error({ err: e }, 'notifyContract failed');
@@ -229,14 +235,14 @@ export async function notifyContract(contractId: string) {
 
 export async function notifyPtDone(sessionId: string) {
   try {
-    const s = await prisma.ptSession.findUnique({ where: { id: sessionId }, include: { member: true, trainer: true, contract: { select: { sessionsLeft: true } } } });
+    const s = await prisma.ptSession.findUnique({ where: { id: sessionId }, include: { member: true, trainer: true, contract: { select: { sessionsLeft: true, sessionsTotal: true, packageName: true, package: { select: { name: true } } } } } });
     if (!s || !s.member) return;
     await sendZns({
       event: 'pt_signed',
       dedupeKey: `pt_signed:${s.id}`,
       memberId: s.memberId,
       phone: s.member.phone,
-      vars: { customer_name: s.member.name, pt_name: s.trainer.name, session_time: fmtTimeVN(s.startAt), sessions_left: String(s.contract?.sessionsLeft ?? 0), gym_name: 'TH Gym' },
+      vars: { customer_name: s.member.name, customer_tel: s.member.phone, member_code: s.member.code, package_name: s.contract?.packageName ?? s.contract?.package.name ?? '', pt_name: s.trainer.name, session_no: s.contract?.sessionsTotal != null && s.contract.sessionsLeft != null ? String(s.contract.sessionsTotal - s.contract.sessionsLeft) : '', session_time: fmtTimeVN(s.startAt), sessions_left: String(s.contract?.sessionsLeft ?? 0), gym_name: 'TH Gym' },
     });
   } catch (e) {
     logger.error({ err: e }, 'notifyPtDone failed');
@@ -265,6 +271,8 @@ export async function sendExpiryReminders(now = new Date()) {
         phone: c.member.phone,
         vars: {
           customer_name: c.member.name,
+          customer_tel: c.member.phone,
+          member_code: c.member.code,
           contract_code: c.code,
           package_name: c.packageName ?? c.package.name,
           end_date: fmtVN(c.endDate),
@@ -297,7 +305,7 @@ export async function sendPaymentReminders(now = new Date()) {
         dedupeKey: `payment_due:${c.id}:${d}`,
         memberId: c.memberId,
         phone: c.member.phone,
-        vars: { customer_name: c.member.name, contract_code: c.code, package_name: c.packageName ?? c.package.name, amount_due: fmtMoney(owed), due_date: fmtVN(c.paymentDueDate), days_left: String(d), gym_name: 'TH Gym' },
+        vars: { customer_name: c.member.name, customer_tel: c.member.phone, member_code: c.member.code, contract_code: c.code, package_name: c.packageName ?? c.package.name, amount_due: fmtMoney(owed), due_date: fmtVN(c.paymentDueDate), days_left: String(d), gym_name: 'TH Gym' },
       });
       if (r.status === 'sent') sent++;
     }
@@ -305,12 +313,11 @@ export async function sendPaymentReminders(now = new Date()) {
   return { sent };
 }
 
-export function startZnsJob(everyMs = 3600_000) {
+export function startZnsJob(everyMs = 600_000) {
   const run = () => {
     const hour = new Date(Date.now() + 7 * 3600 * 1000).getUTCHours();
-    if (hour < 9) return;
-    sendExpiryReminders().catch((e) => logger.error({ err: e }, 'sendExpiryReminders failed'));
-    sendPaymentReminders().catch((e) => logger.error({ err: e }, 'sendPaymentReminders failed'));
+    if (hour >= 10) sendExpiryReminders().catch((e) => logger.error({ err: e }, 'sendExpiryReminders failed'));
+    if (hour >= 9) sendPaymentReminders().catch((e) => logger.error({ err: e }, 'sendPaymentReminders failed'));
   };
   const t = setInterval(run, everyMs);
   t.unref();
