@@ -112,6 +112,7 @@ function fill(sh, s) {
     ['Tỉ lệ hoa hồng PT (%)', r.pt_rate],
     ['Hoa hồng PT 40% ngay', r.pt_immediate],
     ['Lương buổi PT 60%', r.pt_session_pay],
+    ['Phần bù HH dạy', r.pt_session_makeup || 0],
     ['Số buổi PT đã dạy', r.pt_sessions_taught],
     ['Số lớp nhóm đã dạy', r.group_classes],
     ['Tiền lớp nhóm', r.group_pay],

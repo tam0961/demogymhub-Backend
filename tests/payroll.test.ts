@@ -246,6 +246,28 @@ describe('payroll API', () => {
     expect(r.tax_pending).toBe(false);
   });
 
+  it('unpaid PT contract: unit price follows thuc thu at teaching time, the rest is topped up as Phan bu HH day in the month it is paid', async () => {
+    const u = (await makeUser(`ptInst@py${sfx}.test`, 'trainer', `py${sfx}`)).id;
+    expect((await profile(u, { position: 'pt_parttime', base_salary: 0, has_insurance: false, tax_mode: 'none', dependents: 0, active: true })).status).toBe(200);
+    const c = await contract({ pkg: ptPkg, pt: u, total: 10_000_000, sessions: 20 });
+    await pay(c.id, 5_000_000, 12);
+    for (let d = 13; d <= 22; d++) await session(u, c.id, c.memberId, d);
+    const get = async (month: string) => {
+      const r = await request(app).get('/api/payroll/preview').query({ month }).set(auth(owner));
+      return (r.body.data.rows as Record<string, number>[]).find((x) => (x.user_id as unknown) === u)!;
+    };
+    const may = await get('2031-05');
+    expect(may.pt_session_pay).toBe(375_000);
+    expect(may.pt_session_makeup).toBe(0);
+    await prisma.payment.create({ data: { contractId: c.id, branchId: BR, method: 'cash', amount: 5_000_000, status: 'confirmed', ref: `PI${sfx}`, confirmedAt: new Date('2031-06-03T10:00:00+07:00') } });
+    for (const d of [5, 6]) await prisma.ptSession.create({ data: { branchId: BR, trainerId: u, memberId: c.memberId, contractId: c.id, startAt: new Date(`2031-06-0${d}T10:00:00+07:00`), endAt: new Date(`2031-06-0${d}T11:00:00+07:00`), status: 'completed', completedAt: new Date(`2031-06-0${d}T10:00:00+07:00`) } });
+    const jun = await get('2031-06');
+    expect(jun.pt_session_pay).toBe(150_000);
+    expect(jun.pt_session_makeup).toBe(375_000);
+    expect(jun.gross).toBe(525_000 + 500_000);
+    expect((await get('2031-05')).pt_session_pay).toBe(375_000);
+  });
+
   it('member commission uses thuc thu: payments minus refunds and negative payments', async () => {
     const r = await row('sale');
     expect(r.member_sales).toBe(19_000_000);

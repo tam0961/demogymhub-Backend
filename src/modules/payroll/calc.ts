@@ -74,6 +74,7 @@ export interface RowInput {
   gymMemberTotal: number;
   ptSales: number;
   ptSessionPay: number;
+  ptSessionMakeup?: number;
   ptSessionsTaught: number;
   groupClasses: number;
   penalty: number;
@@ -93,6 +94,7 @@ export interface PayrollRow {
   pt_rate: number;
   pt_immediate: number;
   pt_session_pay: number;
+  pt_session_makeup: number;
   pt_sessions_taught: number;
   group_classes: number;
   group_pay: number;
@@ -140,6 +142,7 @@ export const EMPTY_TOTAL_KEYS = [
   'pt_sales',
   'pt_immediate',
   'pt_session_pay',
+  'pt_session_makeup',
   'pt_sessions_taught',
   'group_classes',
   'group_pay',
@@ -161,11 +164,12 @@ export function computeRow(i: RowInput, s: PayrollSettings): PayrollRow {
   const ptRate = flatRate(ptSales, s.ptTiers);
   const ptImmediate = Math.round(s.ptImmediateShare * (ptRate / 100) * ptSales);
   const ptSessionPay = isPtPosition(pos) ? Math.round(i.ptSessionPay) : 0;
+  const ptSessionMakeup = isPtPosition(pos) ? Math.round(i.ptSessionMakeup ?? 0) : 0;
   const ptSessions = isPtPosition(pos) ? i.ptSessionsTaught : 0;
   const groupClasses = isPtPosition(pos) ? i.groupClasses : 0;
   const groupPay = groupClasses * s.classRate;
 
-  const gross = base + memberCommission + marketingCommission + ptImmediate + ptSessionPay + groupPay;
+  const gross = base + memberCommission + marketingCommission + ptImmediate + ptSessionPay + ptSessionMakeup + groupPay;
   const insurance = i.profile.hasInsurance ? Math.round(((s.insuranceBase ?? base) * s.insuranceRate) / 100) : 0;
 
   let tax = 0;
@@ -192,6 +196,7 @@ export function computeRow(i: RowInput, s: PayrollSettings): PayrollRow {
     pt_rate: ptRate,
     pt_immediate: ptImmediate,
     pt_session_pay: ptSessionPay,
+    pt_session_makeup: ptSessionMakeup,
     pt_sessions_taught: ptSessions,
     group_classes: groupClasses,
     group_pay: groupPay,

@@ -48,6 +48,7 @@ const classToApi = (c: ClassRow) => ({
   end_at: c.endAt.toISOString(),
   capacity: c.capacity,
   registered: c.registrations.length,
+  locked: c.locked,
   status: c.status,
   completed_at: c.completedAt?.toISOString() ?? null,
 });
@@ -326,6 +327,15 @@ classesRouter.patch('/:id', authorize('pt_sessions.create'), async (req, res) =>
   res.json({ data: classToApi(out) });
 });
 
+classesRouter.post('/:id/lock', authorize('pt_sessions.create'), async (req, res) => {
+  const cls = await loadClass(req);
+  const b = z.object({ locked: z.boolean() }).parse(req.body);
+  if (cls.status !== 'scheduled') throw conflict('CLASS_CLOSED', 'Class is not open');
+  const out = await prisma.groupClass.update({ where: { id: cls.id }, data: { locked: b.locked }, include: classInclude });
+  await audit(req.auth!.userId, b.locked ? 'group_class.locked' : 'group_class.unlocked', { after: classToApi(out) }, req.ip, cls.id);
+  res.json({ data: classToApi(out) });
+});
+
 async function pickGroupContract(tx: Tx, memberId: string, branchId: string) {
   const today = dateOnly(todayVN());
   const all = await tx.contract.findMany({
@@ -381,6 +391,7 @@ export async function registerInTx(
     const cur = await tx.groupClass.findUniqueOrThrow({ where: { id: o.classId } });
     if (cur.status !== 'scheduled') throw conflict('CLASS_CLOSED', 'Class is not open for registration');
     if (cur.startAt <= new Date()) throw conflict('CLASS_STARTED', 'Class has already started');
+    if (cur.locked && o.createdBy === null) throw conflict('CLASS_LOCKED', 'Class is locked for member registration');
     o.lockCheck(cur.startAt);
     const live = await tx.groupRegistration.findMany({ where: { classId: o.classId, status: { in: [...LIVE, 'waitlist'] } }, select: { memberId: true, status: true } });
     if (live.some((r) => r.memberId === o.member.id)) throw conflict('ALREADY_REGISTERED', 'Member is already registered');
