@@ -23,6 +23,7 @@ export const PERMISSIONS: string[] = [
   ...expand('staff', ['read', 'manage']),
   ...expand('day_tickets', ['create', 'read']),
   ...expand('inbody', ['read', 'create', 'delete']),
+  ...expand('mealplan', ['read', 'create', 'update']),
   'me.read',
 ];
 
@@ -88,6 +89,7 @@ export const ROLES: RoleDef[] = [
       'staff.manage',
       'day_tickets.read',
       'inbody.read',
+      'mealplan.read',
       'me.read',
     ],
   },
@@ -109,6 +111,9 @@ export const ROLES: RoleDef[] = [
       'inbody.read',
       'inbody.create',
       'inbody.delete',
+      'mealplan.read',
+      'mealplan.create',
+      'mealplan.update',
       'me.read',
     ],
   },
@@ -144,6 +149,7 @@ export const ROLES: RoleDef[] = [
       'day_tickets.read',
       'inbody.read',
       'inbody.create',
+      'mealplan.read',
       'me.read',
     ],
   },

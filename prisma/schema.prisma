@@ -236,6 +236,7 @@ model Member {
   ptSessions PtSession[]
   groupRegs  GroupRegistration[]
   inbody     InbodyRecord[]
+  mealPlans  MealPlan[]
 
   @@index([branchId])
   @@index([status])
@@ -432,10 +433,27 @@ model InbodyRecord {
   createdBy  String?  @map("created_by") @db.Uuid
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  member   Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  mealPlan MealPlan?
 
   @@index([memberId, measuredOn])
   @@map("inbody_records")
+}
+
+model MealPlan {
+  id        String   @id @default(uuid()) @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  inbodyId  String   @unique @map("inbody_id") @db.Uuid
+  inputs    Json
+  result    Json
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  member Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  inbody InbodyRecord @relation(fields: [inbodyId], references: [id], onDelete: Cascade)
+
+  @@index([memberId, createdAt])
+  @@map("meal_plans")
 }
 
 model Invoice {

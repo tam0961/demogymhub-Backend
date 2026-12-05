@@ -25,7 +25,7 @@ const createSchema = z.object({
   note: z.string().trim().max(500).nullish(),
 });
 
-const toApi = (r: InbodyRecord, byName: string | null) => ({
+export const toApi = (r: InbodyRecord, byName: string | null) => ({
   id: r.id,
   member_id: r.memberId,
   measured_on: r.measuredOn.toISOString().slice(0, 10),

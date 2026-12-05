@@ -36,6 +36,7 @@ import { payrollRouter } from './modules/payroll/routes';
 import { staffRouter } from './modules/staff/routes';
 import { dayTicketsRouter } from './modules/daytickets/routes';
 import { inbodyRouter } from './modules/inbody/routes';
+import { mealPlanRouter } from './modules/mealplan/routes';
 import { invoiceRouter } from './modules/invoice/routes';
 
 declare global {
@@ -90,6 +91,7 @@ export function createApp() {
   });
 
   app.use('/api/members', inbodyRouter);
+  app.use('/api/members', mealPlanRouter);
   app.use('/api/invoices', invoiceRouter);
   app.use('/api/members', membersRouter);
   app.use('/api/day-tickets', dayTicketsRouter);

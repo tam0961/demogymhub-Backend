@@ -9,6 +9,8 @@ import { authenticate } from '../../middlewares/auth';
 import { contribution, inRangeWhere, monthRange } from '../payroll/service';
 import { branchFilter } from '../rbac/scope';
 import { createPtSession } from '../pt/routes';
+import { listPlans, prefillFor, savePlan, updatePlan } from '../mealplan/service';
+import { toApi as inbodyToApi } from '../inbody/routes';
 
 export const ptAppRouter = Router();
 
@@ -275,4 +277,39 @@ ptAppRouter.get('/performance', async (req, res) => {
       renew_rate: pct(renewals, clients),
     },
   });
+});
+
+async function myClient(req: Request, memberId: string) {
+  const c = await prisma.contract.findFirst({ where: { ...branchFilter(req), memberId, ptUserId: me(req), package: { OR: [{ category: { in: [...PT_CATEGORIES] } }, { displayGroup: 'pt_group' }] } }, select: { id: true } });
+  if (!c) throw notFound('Client not found');
+}
+
+ptAppRouter.get('/clients/:memberId/inbody', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.memberId);
+  await myClient(req, id);
+  const rows = await prisma.inbodyRecord.findMany({ where: { memberId: id }, orderBy: [{ measuredOn: 'desc' }, { createdAt: 'desc' }] });
+  res.json({ data: rows.map((r) => inbodyToApi(r, null)), meta: { total: rows.length } });
+});
+
+ptAppRouter.get('/clients/:memberId/meal-plans', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.memberId);
+  await myClient(req, id);
+  res.json({ data: await listPlans(id), meta: { prefill: await prefillFor(id) } });
+});
+
+ptAppRouter.post('/clients/:memberId/meal-plans', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.memberId);
+  await myClient(req, id);
+  const r = await savePlan(id, me(req), req.body);
+  await audit(me(req), 'mealplan.created', { meal_plan_id: r.id, member_id: id }, req.ip, r.id);
+  res.status(201).json({ data: { id: r.id } });
+});
+
+ptAppRouter.put('/clients/:memberId/meal-plans/:planId', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.memberId);
+  const planId = z.string().uuid().parse(req.params.planId);
+  await myClient(req, id);
+  await updatePlan(id, planId, req.body);
+  await audit(me(req), 'mealplan.updated', { meal_plan_id: planId, member_id: id }, req.ip, planId);
+  res.json({ data: { id: planId } });
 });
