@@ -529,3 +529,47 @@ classesRouter.post('/:id/cancel', authorize('pt_sessions.cancel'), async (req, r
   for (const r of cancelledRegs) void syncCalendar('calendar_delete', r.name, [calLine(cls)]);
   res.json({ data: classToApi(out) });
 });
+
+const NEW_WEEK_CAPACITY = 3;
+const CORE = 'Core + Cardio';
+const LEG = 'Mông + Đùi + Tổng hợp';
+const BACK = 'Lưng + Vai + Tay sau';
+const WEEK_SCHEDULE: { weekday: number; start: string; end: string; muscle: string }[] = [
+  { weekday: 1, start: '06:30', end: '07:45', muscle: CORE }, { weekday: 1, start: '20:00', end: '21:15', muscle: LEG },
+  { weekday: 2, start: '06:30', end: '07:45', muscle: LEG }, { weekday: 2, start: '20:00', end: '21:15', muscle: CORE },
+  { weekday: 3, start: '06:30', end: '07:45', muscle: CORE }, { weekday: 3, start: '20:00', end: '21:15', muscle: BACK },
+  { weekday: 4, start: '06:30', end: '07:45', muscle: BACK }, { weekday: 4, start: '20:00', end: '21:15', muscle: LEG },
+  { weekday: 5, start: '06:30', end: '07:45', muscle: LEG }, { weekday: 5, start: '20:00', end: '21:15', muscle: CORE },
+  { weekday: 6, start: '06:30', end: '07:45', muscle: BACK }, { weekday: 6, start: '20:00', end: '21:15', muscle: BACK },
+];
+
+export async function rolloverWeek(now = new Date()) {
+  const vn = new Date(now.getTime() + 7 * 3600000);
+  const dow = vn.getUTCDay();
+  if (!(dow === 0 || (dow === 6 && vn.getUTCHours() >= 1))) return 0;
+  const back = (dow + 6) % 7;
+  const nextMonday = new Date(Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() - back + 7, 12));
+  const branch = await prisma.branch.findUnique({ where: { code: 'q7' }, select: { id: true } });
+  if (!branch) return 0;
+  const pts = await prisma.user.findMany({ where: { email: { in: ['thinh@thgym.local', 'khanh@thgym.local'] } }, select: { id: true, email: true } });
+  const ptId = (email: string) => pts.find((u) => u.email === email)?.id ?? null;
+  const rows: Prisma.GroupClassCreateManyInput[] = [];
+  for (const t of WEEK_SCHEDULE) {
+    const day = vnDayOf(new Date(nextMonday.getTime() + (t.weekday - 1) * 86400000));
+    const startAt = new Date(`${day}T${t.start}:00+07:00`);
+    const endAt = new Date(`${day}T${t.end}:00+07:00`);
+    const exists = await prisma.groupClass.findFirst({ where: { branchId: branch.id, startAt, status: { not: 'cancelled' } }, select: { id: true } });
+    if (!exists) rows.push({ branchId: branch.id, startAt, endAt, capacity: NEW_WEEK_CAPACITY, muscleGroup: t.muscle, trainerId: ptId(t.weekday === 6 && t.start === '20:00' ? 'khanh@thgym.local' : 'thinh@thgym.local') });
+  }
+  if (!rows.length) return 0;
+  const created = (await prisma.groupClass.createMany({ data: rows })).count;
+  return created;
+}
+
+export function startClassRolloverJob() {
+  const run = () => rolloverWeek().then((n) => { if (n) logger.info({ created: n }, 'weekly classes rolled over'); }).catch((e) => logger.error({ err: e }, 'class rollover failed'));
+  const timer = setInterval(run, 10 * 60_000);
+  timer.unref();
+  run();
+  return () => clearInterval(timer);
+}
