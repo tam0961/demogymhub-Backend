@@ -328,10 +328,24 @@ classesRouter.patch('/:id', authorize('pt_sessions.create'), async (req, res) =>
 
 async function pickGroupContract(tx: Tx, memberId: string, branchId: string) {
   const today = dateOnly(todayVN());
-  const candidates = await tx.contract.findMany({
-    where: { memberId, branchId, status: { in: ['active', 'expired'] }, startDate: { lte: today }, package: { OR: [{ category: 'pt_group' }, { displayGroup: 'pt_group' }] }, sessionsLeft: { gt: 0 } },
-    orderBy: { endDate: { sort: 'asc', nulls: 'last' } },
+  const all = await tx.contract.findMany({
+    where: { memberId, branchId, status: { in: ['active', 'expired'] }, package: { OR: [{ category: 'pt_group' }, { displayGroup: 'pt_group' }] } },
   });
+  const included = new Set(all.filter((c) => c.startDate && c.startDate <= today).map((c) => c.id));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of all) {
+      if (included.has(c.id) || !c.startDate) continue;
+      const chained = all.some((p) => included.has(p.id) && p.endDate && c.startDate!.getTime() - p.endDate.getTime() === 86400000);
+      if (chained) {
+        included.add(c.id);
+        grew = true;
+      }
+    }
+  }
+  const candidates = all
+    .filter((c) => included.has(c.id) && (c.sessionsLeft ?? 0) > 0)
+    .sort((a, b) => (a.endDate?.getTime() ?? Infinity) - (b.endDate?.getTime() ?? Infinity));
   for (const c of candidates) {
     if (!ptUsable({ status: c.status, endDate: c.endDate, sessionsTotal: c.sessionsTotal, category: 'pt_group' }, today)) continue;
     await lockContract(tx, c.id);

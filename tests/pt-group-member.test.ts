@@ -88,4 +88,19 @@ describe('PT group package that is a member package', () => {
     const ci = await request(app).post('/api/checkins').set(h(reception)).send({ member_id: memberId });
     expect(ci.body.data.result).toBe('allowed');
   });
+
+  it('uses sessions of a back-to-back next package, but not one with a gap', async () => {
+    const cur = await prisma.contract.findUniqueOrThrow({ where: { id: contractId } });
+    const mk = (code: string, start: Date) =>
+      prisma.contract.create({
+        data: { code: `${code}${u()}`, memberId, packageId: cur.packageId, branchId: nb, status: 'active', totalAmount: 1000, sessionsTotal: 2, sessionsLeft: 2, startDate: start, endDate: new Date(start.getTime() + 30 * 86400000) },
+      });
+    const gap = await mk('CGG', new Date(cur.endDate!.getTime() + 3 * 86400000));
+    expect((await register(await mkClass())).body.error.code).toBe('NO_SESSIONS');
+    const next = await mk('CGN', new Date(cur.endDate!.getTime() + 86400000));
+    const ok = await register(await mkClass());
+    expect(ok.status).toBe(201);
+    expect((await prisma.contract.findUniqueOrThrow({ where: { id: next.id } })).sessionsLeft).toBe(1);
+    expect((await prisma.contract.findUniqueOrThrow({ where: { id: gap.id } })).sessionsLeft).toBe(2);
+  });
 });
