@@ -112,6 +112,17 @@ describe('members current_contract and branch', () => {
   });
 });
 
+describe('members current_contract prefers a started contract over a later future one', () => {
+  it('shows the running contract, not the one that starts later', async () => {
+    const m = await mkMember(A);
+    const running = await mkContract(m.id, A, { status: 'active', start: addDays(today(), -10), end: addDays(today(), 10) });
+    await mkContract(m.id, A, { status: 'active', start: addDays(today(), 11), end: addDays(today(), 70) });
+    const res = await request(app).get(`/api/members/${m.id}`).set(hA('owner'));
+    expect(res.body.data.current_contract.id).toBe(running.id);
+    expect(res.body.data.current_contract.next_start_date).toBeNull();
+  });
+});
+
 describe('contracts last_payment_method and branch', () => {
   it('list and detail expose last confirmed payment method, branch, member, package', async () => {
     const m = await mkMember(A);

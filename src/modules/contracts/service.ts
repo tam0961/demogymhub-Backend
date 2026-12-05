@@ -223,7 +223,12 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
     const ra = CUR_RANK[a.status] ?? 4;
     const rb = CUR_RANK[b.status] ?? 4;
     if (ra !== rb) return ra < rb;
-    if (ra === 1 && dayKey(a.endDate) !== dayKey(b.endDate)) return dayKey(a.endDate) > dayKey(b.endDate);
+    if (ra === 1) {
+      const sa = !a.startDate || a.startDate <= today;
+      const sb = !b.startDate || b.startDate <= today;
+      if (sa !== sb) return sa;
+      if (dayKey(a.endDate) !== dayKey(b.endDate)) return dayKey(a.endDate) > dayKey(b.endDate);
+    }
     return a.createdAt > b.createdAt;
   };
   const betterPt = (a: CurRow, b: CurRow) => {
