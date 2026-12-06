@@ -5,7 +5,11 @@ import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import { config } from './config';
 import { logger } from './lib/logger';
+import { z } from 'zod';
 import { prisma } from './lib/prisma';
+import { redis, hit } from './lib/redis';
+import { verifyPassword } from './lib/crypto';
+import { HttpError, badRequest } from './lib/errors';
 import { authenticate, authorize } from './middlewares/auth';
 import { errorHandler, notFoundHandler } from './middlewares/error';
 import { authRouter } from './modules/auth/routes';
@@ -87,8 +91,24 @@ export function createApp() {
     const can_checkin = canCheckin(a);
     const checkin_branch = can_checkin && a.branchIds.length === 1 ? (branches.find((b) => b.id === a.branchIds[0]) ?? null) : null;
     res.json({
-      data: { id: user.id, email: user.email, name: user.name, roles: a.roles, permissions: a.permissions, branches, can_checkin, checkin_branch },
+      data: { id: user.id, email: user.email, name: user.name, roles: a.roles, permissions: a.permissions, branches, can_checkin, checkin_branch, stats_locked: !!user.statsPasscodeHash },
     });
+  });
+
+  app.post('/api/me/stats-passcode/verify', authenticate, authorize('me.read'), async (req, res) => {
+    const { passcode } = z.object({ passcode: z.string().regex(/^\d{6}$/) }).parse(req.body);
+    const userId = req.auth!.userId;
+    const key = `stats-pass:fail:${userId}`;
+    const fails = Number((await redis.get(key)) ?? 0);
+    if (fails >= 5) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Nhập sai quá nhiều lần, thử lại sau 15 phút');
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { statsPasscodeHash: true } });
+    if (!user.statsPasscodeHash) return void res.json({ data: { ok: true } });
+    if (!(await verifyPassword(user.statsPasscodeHash, passcode))) {
+      await hit(key, 900);
+      throw badRequest('PASSCODE_WRONG', 'Passcode không đúng');
+    }
+    await redis.del(key);
+    res.json({ data: { ok: true } });
   });
 
   app.use('/api/members', inbodyRouter);

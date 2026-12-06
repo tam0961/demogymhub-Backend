@@ -89,6 +89,7 @@ model User {
   failedLogins  Int       @default(0) @map("failed_logins")
   lockedUntil   DateTime? @map("locked_until") @db.Timestamptz
   lastLoginAt   DateTime? @map("last_login_at") @db.Timestamptz
+  statsPasscodeHash String? @map("stats_passcode_hash")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   refreshTokens   RefreshToken[]

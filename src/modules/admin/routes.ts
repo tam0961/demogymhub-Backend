@@ -6,6 +6,7 @@ import { DATE_RE, dayRange } from '../../lib/dates';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors';
 import { hashPassword, randomToken } from '../../lib/crypto';
 import { prisma } from '../../lib/prisma';
+import { redis } from '../../lib/redis';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { RECEPTIONIST_TOGGLES, ROLES } from '../rbac/permissions';
 import { assignRole, invalidateAccess } from '../rbac/service';
@@ -97,6 +98,7 @@ adminRouter.get('/users', authenticate, authorize('roles.read'), async (req, res
       email: u.email,
       name: u.name,
       employee_no: u.employeeNo,
+      has_stats_passcode: !!u.statsPasscodeHash,
       status: u.status,
       last_login_at: u.lastLoginAt,
       created_at: u.createdAt,
@@ -135,6 +137,18 @@ adminRouter.post('/users', authenticate, authorize('roles.assign'), async (req, 
   await assignRole(user.id, b.role, def.global ? null : b.branch_id!, req.auth!.userId);
   await audit(req.auth!.userId, 'user.created', { email: user.email, role: b.role, branch_id: b.branch_id ?? null }, req.ip, user.id);
   res.status(201).json({ data: { id: user.id, email: user.email, name: user.name, password: generated } });
+});
+
+adminRouter.put('/users/:id/stats-passcode', authenticate, authorize('roles.assign'), async (req, res) => {
+  const userId = uuid.parse(req.params.id);
+  const b = z.object({ passcode: z.string().regex(/^\d{6}$/).nullable() }).parse(req.body);
+  const target = await prisma.user.findUnique({ where: { id: userId }, include: { userRoles: { include: { role: true } } } });
+  if (!target) throw notFound('User not found');
+  if (!target.userRoles.some((ur) => ur.role.key === 'receptionist')) throw badRequest('NOT_RECEPTIONIST', 'Passcode chỉ dành cho lễ tân');
+  await prisma.user.update({ where: { id: userId }, data: { statsPasscodeHash: b.passcode ? await hashPassword(b.passcode) : null } });
+  await redis.del(`stats-pass:fail:${userId}`);
+  await audit(req.auth!.userId, b.passcode ? 'user.stats_passcode_set' : 'user.stats_passcode_removed', {}, req.ip, userId);
+  res.json({ data: { id: userId, has_stats_passcode: !!b.passcode } });
 });
 
 adminRouter.post('/users/:id/roles', authenticate, authorize('roles.assign'), async (req, res) => {
