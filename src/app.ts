@@ -35,6 +35,7 @@ import { zaloOauthRouter, zaloRouter } from './modules/zalo/routes';
 import { mkPublicRouter } from './modules/marketing/auto-routes';
 import { marketingRouter, sheetsRouter } from './modules/marketing/routes';
 import { printRouter } from './modules/printing/routes';
+import { customerMailRouter } from './modules/contracts/customerMail';
 import { attendancePublicRouter, attendanceRouter } from './modules/attendance/routes';
 import { payrollRouter } from './modules/payroll/routes';
 import { staffRouter } from './modules/staff/routes';
@@ -67,6 +68,7 @@ export function createApp() {
   if (config.APP_ENV !== 'test') app.use(pinoHttp({ logger }));
   app.use('/api/members/:id/meal-plans/email', express.json({ limit: '1500kb' }));
   app.use('/api/settings/print-templates', express.json({ limit: '1500kb' }));
+  app.use('/api/tickets/:id/email', express.json({ limit: '1500kb' }));
   app.use(
     express.json({
       limit: '300kb',
@@ -142,6 +144,7 @@ export function createApp() {
   app.use('/api/marketing', marketingRouter);
   app.use('/api/settings/sheets', sheetsRouter);
   app.use('/api/settings/print-templates', printRouter);
+  app.use('/api/settings/customer-mail', customerMailRouter);
   app.use('/api/attendance', attendanceRouter);
   app.use('/api/payroll', payrollRouter);
   app.use('/api/staff', staffRouter);

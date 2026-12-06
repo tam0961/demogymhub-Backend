@@ -861,10 +861,25 @@ model ContractTicket {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
 
   contract Contract @relation(fields: [contractId], references: [id])
+  file     TicketFile?
 
   @@index([contractId])
   @@index([status, createdAt])
   @@map("contract_tickets")
+}
+
+model TicketFile {
+  ticketId  String    @id @map("ticket_id") @db.Uuid
+  data      Bytes
+  signedAt  DateTime  @default(now()) @map("signed_at") @db.Timestamptz
+  signedBy  String?   @map("signed_by") @db.Uuid
+  emailedAt DateTime? @map("emailed_at") @db.Timestamptz
+  emailedTo String?   @map("emailed_to")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  ticket ContractTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@map("ticket_files")
 }
 
 model PayrollProfile {

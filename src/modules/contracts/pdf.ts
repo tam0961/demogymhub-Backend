@@ -85,8 +85,10 @@ function wrap(text: string, font: PDFFont, size: number, max: number): string[] 
 }
 
 export async function contractPdf(c: PdfContract): Promise<Buffer> {
-  const tpl = await getTemplate(templateKeyFor(c));
-  const v = contractValues(c);
+  return templatePdf(await getTemplate(templateKeyFor(c)), contractValues(c), c.signatureData, c.signedAt);
+}
+
+export async function templatePdf(tpl: { title: string; body: string }, v: Record<string, string>, signatureData: string | null, signedAt: Date | null): Promise<Buffer> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(readFileSync(path.join(FONT_DIR, 'BeVietnamPro-Regular.ttf')), { subset: true });
@@ -170,8 +172,8 @@ export async function contractPdf(c: PdfContract): Promise<Buffer> {
   y -= 16;
   need(150);
   page.drawText('Hội viên ký tên', { x: M, y: y - size, size, font: bold });
-  if (c.signedAt) page.drawText(`Ký lúc: ${dmy(c.signedAt)}`, { x: M, y: y - size - 16, size: 9, font, color: rgb(0.4, 0.4, 0.4) });
-  const sig = c.signatureData;
+  if (signedAt) page.drawText(`Ký lúc: ${dmy(signedAt)}`, { x: M, y: y - size - 16, size: 9, font, color: rgb(0.4, 0.4, 0.4) });
+  const sig = signatureData;
   if (sig) {
     try {
       const m = /^data:image\/(png|jpe?g);base64,(.+)$/s.exec(sig);

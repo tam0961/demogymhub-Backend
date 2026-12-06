@@ -2,11 +2,15 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { Contract, Member, Package, Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
+import { logger } from '../../lib/logger';
 import { addDays, dateOnly, todayVN } from '../../lib/dates';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { newRef } from '../payments/service';
+import { deliver } from '../pt/booking-mail';
+import { ticketPdf } from './ticketDoc';
+import { fillMail, getCustomerMail } from './customerMail';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed, can, type Access } from '../rbac/service';
 import { nextMemberCode } from './codes';
@@ -22,10 +26,10 @@ import { addEvent, contractToApi, lockContract, recalcPaid, syncMemberStatus } f
  * lowers paidAmount through recalcPaid and lowers the cash expected by the shift report. Refunds pay out immediately.
  */
 
-export const TICKET_TYPES = ['upgrade', 'downgrade', 'convert', 'transfer', 'branch_change', 'cancel'] as const;
+export const TICKET_TYPES = ['upgrade', 'downgrade', 'convert', 'transfer', 'branch_change', 'cancel', 'freeze'] as const;
 export type TicketType = (typeof TICKET_TYPES)[number];
 
-const APPROVAL_TYPES: TicketType[] = ['downgrade', 'cancel', 'transfer'];
+const APPROVAL_TYPES: TicketType[] = ['downgrade', 'cancel'];
 const TRANSFER_FEE = 500_000;
 const CANCEL_KEEP = 0.9;
 const DAY = 86_400_000;
@@ -50,6 +54,7 @@ const bodySchema = z.object({
   package_id: uuid.optional(),
   to_member: z.object({ member_id: uuid.optional(), name: z.string().trim().min(1).max(100).optional(), phone: phone.optional() }).optional(),
   branch_id: uuid.optional(),
+  until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   paid: z.number().int().min(0).optional(),
   method: z.enum(METHODS).optional(),
   reason: z.string().trim().max(500).optional(),
@@ -72,6 +77,7 @@ interface Plan {
   targetMemberId?: string;
   newMember?: { name: string; phone: string };
   targetBranchId?: string;
+  remaining?: number;
 }
 
 /** Remaining share of the contract: sessions left / total for session packages, days left / total days for time packages. */
@@ -172,6 +178,19 @@ async function plan(db: Db, access: Access, c: Loaded, input: TicketInput, today
         status,
         frozenUntil,
       },
+    };
+  }
+
+  if (type === 'freeze') {
+    if (c.status !== 'active') throw conflict('INVALID_STATE', 'Only an active contract can be frozen');
+    if (!input.until) throw badRequest('UNTIL_REQUIRED', 'until is required for a freeze ticket');
+    const until = dateOnly(input.until);
+    if (until <= today || until > addDays(today, 365)) throw badRequest('INVALID_UNTIL', 'until must be after today and within 365 days');
+    const remaining = c.endDate && c.endDate > today ? dayDiff(c.endDate, today) : 0;
+    return {
+      ...base, ...same, fee: 0, remaining,
+      note: `${remaining} days stay on the contract until it is reactivated`,
+      data: { status: 'frozen', frozenUntil: until },
     };
   }
 
@@ -297,7 +316,8 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   await syncMemberStatus(tx, c.memberId);
   if (memberId && memberId !== c.memberId) await syncMemberStatus(tx, memberId);
 
-  await addEvent(tx, c.id, `ticket_${type}`, actor.id, reason, {
+  await addEvent(tx, c.id, type === 'freeze' ? 'frozen' : `ticket_${type}`, actor.id, reason, {
+    ...(type === 'freeze' && { status: { from: 'active', to: 'frozen' }, until: input.until, remaining_days: p.remaining ?? 0 }),
     fee: p.fee,
     payment_id: paymentId,
     paid_amount: paidAfter,
@@ -311,7 +331,7 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   const record = {
     status: 'applied',
     fee: p.fee,
-    payload: { ...input, applied: { payment_id: paymentId, member_id: memberId ?? null } } as Prisma.InputJsonValue,
+    payload: { ...input, applied: { payment_id: paymentId, member_id: memberId ?? null, from: { name: c.member.name, code: c.member.code, phone: c.member.phone } } } as Prisma.InputJsonValue,
     decidedBy: approved ? actor.id : null,
     decidedAt: approved ? new Date() : null,
     reason,
@@ -323,7 +343,8 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   return { ticket, contract: fresh, paymentId, fee: p.fee };
 }
 
-type TicketRow = Prisma.ContractTicketGetPayload<{ include: { contract: { include: { member: true } } } }>;
+const TICKET_INCLUDE = { contract: { include: { member: true } }, file: { select: { signedAt: true, emailedAt: true, emailedTo: true } } } satisfies Prisma.ContractTicketInclude;
+type TicketRow = Prisma.ContractTicketGetPayload<{ include: typeof TICKET_INCLUDE }>;
 
 async function ticketsToApi(rows: TicketRow[]) {
   const ids = [...new Set(rows.flatMap((r) => [r.requestedBy, r.decidedBy]).filter((x): x is string => !!x))];
@@ -346,6 +367,9 @@ async function ticketsToApi(rows: TicketRow[]) {
     decided_by_name: r.decidedBy ? names.get(r.decidedBy) ?? null : null,
     decided_at: r.decidedAt,
     created_at: r.createdAt,
+    signed_at: r.file?.signedAt ?? null,
+    emailed_at: r.file?.emailedAt ?? null,
+    emailed_to: r.file?.emailedTo ?? null,
   }));
 }
 
@@ -366,10 +390,10 @@ contractTicketsRouter.use(authenticate);
 
 contractTicketsRouter.get('/:id/ticket-quote', authorize('contracts.create'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const q = z.object({ type: z.enum(TICKET_TYPES), package_id: uuid.optional() }).parse(req.query);
+  const q = z.object({ type: z.enum(TICKET_TYPES), package_id: uuid.optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
   const actor = actorOf(req);
   const c = await loadContract(prisma as unknown as Db, actor.access, id);
-  const p = await plan(prisma as unknown as Db, actor.access, c, { type: q.type, package_id: q.package_id }, dateOnly(todayVN()), false);
+  const p = await plan(prisma as unknown as Db, actor.access, c, { type: q.type, package_id: q.package_id, until: q.until }, dateOnly(todayVN()), false);
   res.json({
     data: {
       type: q.type,
@@ -398,7 +422,7 @@ contractTicketsRouter.post('/:id/tickets', authorize('contracts.create'), async 
       await lockContract(tx, id);
       const ticket = await tx.contractTicket.create({
         data: { contractId: id, type: input.type, status: 'pending', fee: p.fee, payload: input as Prisma.InputJsonValue, requestedBy: actor.id, reason: input.reason ?? null },
-        include: { contract: { include: { member: true } } },
+        include: TICKET_INCLUDE,
       });
       await addEvent(tx, id, 'ticket_requested', actor.id, input.reason ?? null, { ticket_id: ticket.id, type: input.type, fee: p.fee });
       return ticket;
@@ -414,7 +438,7 @@ contractTicketsRouter.post('/:id/tickets', authorize('contracts.create'), async 
   const shiftId = await pendingShiftFor(actor, c0, input, p0.fee, true);
   const out = await prisma.$transaction((tx) => applyTicket(tx, actor, id, input, shiftId, actor.id, false));
   await audit(actor.id, `contract.ticket_${input.type}`, { ticket_id: out.ticket.id, fee: out.fee, payment_id: out.paymentId }, req.ip, id);
-  const row = await prisma.contractTicket.findUniqueOrThrow({ where: { id: out.ticket.id }, include: { contract: { include: { member: true } } } });
+  const row = await prisma.contractTicket.findUniqueOrThrow({ where: { id: out.ticket.id }, include: TICKET_INCLUDE });
   const [json] = await ticketsToApi([row]);
   res.status(201).json({ data: { ticket: json, contract: contractToApi(out.contract) } });
 });
@@ -426,6 +450,7 @@ ticketsRouter.use(authenticate);
 
 const listSchema = z.object({
   status: z.enum(['pending', 'applied', 'rejected']).optional(),
+  type: z.enum(TICKET_TYPES).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -434,11 +459,12 @@ ticketsRouter.get('/', authorize('contracts.read'), async (req, res) => {
   const q = listSchema.parse(req.query);
   const where: Prisma.ContractTicketWhereInput = { contract: { ...branchFilter(req) } };
   if (q.status) where.status = q.status;
+  if (q.type) where.type = q.type;
   const [total, rows] = await Promise.all([
     prisma.contractTicket.count({ where }),
     prisma.contractTicket.findMany({
       where,
-      include: { contract: { include: { member: true } } },
+      include: TICKET_INCLUDE,
       orderBy: { createdAt: 'desc' },
       skip: (q.page - 1) * q.limit,
       take: q.limit,
@@ -448,7 +474,7 @@ ticketsRouter.get('/', authorize('contracts.read'), async (req, res) => {
 });
 
 async function scopedTicket(req: Request, id: string) {
-  const t = await prisma.contractTicket.findUnique({ where: { id }, include: { contract: { include: { member: true } } } });
+  const t = await prisma.contractTicket.findUnique({ where: { id }, include: TICKET_INCLUDE });
   if (!t || !branchAllowed(req.access!, t.contract.branchId)) throw notFound('Ticket not found');
   return t;
 }
@@ -462,7 +488,7 @@ ticketsRouter.post('/:id/approve', authorize('contracts.approve'), async (req, r
   const shiftId = await pendingShiftFor(actor, t.contract, input, t.fee, false);
   const out = await prisma.$transaction(async (tx) => {
     const done = await applyTicket(tx, actor, t.contractId, input, shiftId, t.requestedBy, true, t.id);
-    const upd = await tx.contractTicket.findUniqueOrThrow({ where: { id: t.id }, include: { contract: { include: { member: true } } } });
+    const upd = await tx.contractTicket.findUniqueOrThrow({ where: { id: t.id }, include: TICKET_INCLUDE });
     return { upd, contract: done.contract };
   });
   await audit(actor.id, 'contract.ticket_approved', { ticket_id: t.id, type: t.type, fee: out.upd.fee }, req.ip, t.contractId);
@@ -480,7 +506,7 @@ ticketsRouter.post('/:id/reject', authorize('contracts.approve'), async (req, re
     const u = await tx.contractTicket.update({
       where: { id: t.id },
       data: { status: 'rejected', decidedBy: actor.id, decidedAt: new Date(), reason: b.reason },
-      include: { contract: { include: { member: true } } },
+      include: TICKET_INCLUDE,
     });
     await addEvent(tx, t.contractId, 'ticket_rejected', actor.id, b.reason, { ticket_id: t.id, type: t.type });
     return u;
@@ -488,4 +514,74 @@ ticketsRouter.post('/:id/reject', authorize('contracts.approve'), async (req, re
   await audit(actor.id, 'contract.ticket_rejected', { ticket_id: t.id, type: t.type, reason: b.reason }, req.ip, t.contractId);
   const [json] = await ticketsToApi([upd]);
   res.json({ data: { ticket: json } });
+});
+
+const emailBody = z.object({ subject: z.string().trim().min(1).max(150), html: z.string().min(20).max(1_300_000) });
+
+const stripActive = (h: string) => h.replace(/<\s*(script|iframe|object|embed)[\s\S]*?(<\s*\/\s*\1\s*>|$)/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+const DOC_LABEL: Record<string, string> = { freeze: 'Phiếu bảo lưu', transfer: 'Phiếu chuyển nhượng', upgrade: 'Phiếu nâng cấp' };
+const mailVars = (type: string, code: string, name: string) => {
+  const label = DOC_LABEL[type] ?? 'Phiếu hợp đồng';
+  return { loai_phieu: label, loai_phieu_thuong: label.toLowerCase(), ma_hop_dong: code, ten_hoi_vien: name };
+};
+
+async function mailTicket(t: TicketRow, subject: string, html: string, pdf: Buffer | null) {
+  const to = t.contract.member.email?.trim();
+  if (!to) return null;
+  const files = pdf ? [{ filename: `${t.contract.code}-${t.type}.pdf`, content: pdf.toString('base64') }] : undefined;
+  await deliver(to, subject, `<div style="font-family:Arial,sans-serif">${html}</div>`, undefined, files);
+  if (pdf) await prisma.ticketFile.update({ where: { ticketId: t.id }, data: { emailedAt: new Date(), emailedTo: to } });
+  return to;
+}
+
+ticketsRouter.post('/:id/email', authorize('contracts.create'), async (req, res) => {
+  const t = await scopedTicket(req, uuid.parse(req.params.id));
+  if (t.status !== 'applied') throw conflict('INVALID_STATE', 'Only an applied ticket can be mailed');
+  const b = emailBody.parse(req.body);
+  if (!t.contract.member.email?.trim()) throw badRequest('NO_EMAIL', 'Khách chưa có email');
+  const pdf = t.file ? Buffer.from((await prisma.ticketFile.findUniqueOrThrow({ where: { ticketId: t.id }, select: { data: true } })).data) : null;
+  const to = await mailTicket(t, b.subject, stripActive(b.html), pdf);
+  await audit(req.auth!.userId, 'contract.ticket_emailed', { ticket_id: t.id, type: t.type }, req.ip, t.contractId);
+  res.json({ data: { sent: true, to } });
+});
+
+ticketsRouter.post('/:id/sign', authorize('contracts.create'), async (req, res) => {
+  const t = await scopedTicket(req, uuid.parse(req.params.id));
+  if (t.status !== 'applied') throw conflict('INVALID_STATE', 'Only an applied ticket can be signed');
+  if (t.file) throw conflict('ALREADY_SIGNED', 'Ticket is already signed');
+  const b = z.object({ signature: z.string().min(3).max(200000) }).parse(req.body);
+  const userId = req.auth!.userId;
+  const full = await prisma.contract.findUniqueOrThrow({ where: { id: t.contractId }, include: { member: true, package: true, branch: true } });
+  const signedAt = new Date();
+  const pdf = await ticketPdf(t, full, b.signature, signedAt);
+  await prisma.$transaction(async (tx) => {
+    await tx.ticketFile.create({ data: { ticketId: t.id, data: new Uint8Array(pdf), signedAt, signedBy: userId } });
+    await addEvent(tx, t.contractId, 'ticket_signed', userId, null, { ticket_id: t.id, type: t.type });
+  });
+  await audit(userId, 'contract.ticket_signed', { ticket_id: t.id, type: t.type }, req.ip, t.contractId);
+  let to: string | null = null;
+  try {
+    const cfg = await getCustomerMail();
+    if (cfg.auto_send) {
+      const fresh = await scopedTicket(req, t.id);
+      const v = mailVars(t.type, t.contract.code, t.contract.member.name);
+      const paras = [...fillMail(cfg.intro, v).split(/\n\s*\n/), ...(cfg.footer ? [fillMail(cfg.footer, v)] : [])];
+      const html = paras.map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+      to = await mailTicket(fresh, fillMail(cfg.subject, v), html, pdf);
+    }
+  } catch (e) {
+    logger.warn({ err: (e as Error).message }, 'signed ticket mail error');
+  }
+  res.json({ data: { signed: true, emailed: !!to, to } });
+});
+
+ticketsRouter.get('/:id/pdf', authorize('contracts.read'), async (req, res) => {
+  const t = await scopedTicket(req, uuid.parse(req.params.id));
+  const f = await prisma.ticketFile.findUnique({ where: { ticketId: t.id }, select: { data: true } });
+  if (!f) throw notFound('Ticket is not signed yet');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${t.contract.code}-${t.type}.pdf"`);
+  res.send(Buffer.from(f.data));
 });

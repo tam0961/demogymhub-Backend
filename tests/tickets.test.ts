@@ -2,6 +2,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { addDays, dateOnly, todayVN } from '../src/lib/dates';
+import { bookingOutbox } from '../src/modules/pt/booking-mail';
 import { app, makeUser, tokenFor } from './helpers';
 
 const sfx = Date.now().toString(36);
@@ -100,7 +101,7 @@ describe('ticket quote', () => {
     const asOwner = await request(app).get(`/api/contracts/${c.id}/ticket-quote`).query({ type: 'downgrade', package_id: pk.m2 }).set(hOwn());
     expect(asOwner.body.data.requires_approval).toBe(false);
     const up = await request(app).get(`/api/contracts/${c.id}/ticket-quote`).query({ type: 'transfer' }).set(hA(rec));
-    expect(up.body.data).toMatchObject({ fee: 500_000, requires_approval: true });
+    expect(up.body.data).toMatchObject({ fee: 500_000, requires_approval: false });
     expect((await prisma.contract.findUniqueOrThrow({ where: { id: c.id } })).totalAmount).toBe(5_000_000);
   });
 
@@ -197,21 +198,94 @@ describe('fees and effects', () => {
     expect(q.body.data).toMatchObject({ fee: 11_000_000, new_sessions_total: 20, new_sessions_left: 20 });
   });
 
-  it('transfer: fixed 500000 fee, creates the new member, needs approval from a receptionist', async () => {
+  it('transfer: fixed 500000 fee, creates the new member, a receptionist applies it at once', async () => {
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
     const newPhone = phone();
     const r = await post(rec, c.id, { type: 'transfer', to_member: { phone: newPhone, name: 'Nguoi Nhan' }, paid: 500_000 });
     expect(r.status).toBe(201);
-    expect(r.body.data.ticket).toMatchObject({ status: 'pending', fee: 500_000 });
-    expect(await prisma.member.count({ where: { phone: newPhone } })).toBe(0);
-    const ok = await request(app).post(`/api/tickets/${r.body.data.ticket.id}/approve`).set(hOwn()).send({});
-    expect(ok.status).toBe(200);
+    expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 500_000 });
     const m = await prisma.member.findFirstOrThrow({ where: { phone: newPhone } });
     expect(m.code).toMatch(/^HV\d{4,}$/);
     const f = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
     expect(f).toMatchObject({ memberId: m.id, totalAmount: 3_500_000, paidAmount: 500_000 });
-    const pay = await prisma.payment.findFirstOrThrow({ where: { contractId: c.id, amount: 500_000 } });
-    expect(pay.shiftId).toBeNull();
+  });
+
+  it('freeze: a receptionist applies it at once, the contract stays frozen until staff reactivate it', async () => {
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
+    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 15)), reason: 'Di cong tac' });
+    expect(r.status).toBe(201);
+    expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 0 });
+    const f = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
+    expect(f.status).toBe('frozen');
+    expect(iso(f.frozenUntil)).toBe(iso(addDays(today, 15)));
+    expect(iso(f.endDate)).toBe(iso(c.endDate));
+    const ev = await prisma.contractEvent.findFirstOrThrow({ where: { contractId: c.id, type: 'frozen' } });
+    expect((ev.diff as { remaining_days: number }).remaining_days).toBe(80);
+    const un = await request(app).post(`/api/contracts/${c.id}/unfreeze`).set(hOwn()).send({});
+    expect(un.status).toBe(200);
+    const g = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
+    expect(g.status).toBe('active');
+    expect(iso(g.endDate)).toBe(iso(addDays(today, 80)));
+  });
+
+  it('emails an applied ticket to the contract member and refuses a member without email', async () => {
+    const m = await prisma.member.create({ data: { code: `TM${uniq()}`, name: 'Khach Mail', phone: phone(), email: `tk${uniq()}@example.com`, branchId: A } });
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90, member: m.id });
+    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const html = '<p>PHIEU BAO LUU</p><script>alert(1)</script><p onclick="x()">Noi dung</p>';
+    const ok = await request(app).post(`/api/tickets/${r.body.data.ticket.id}/email`).set(hA(rec)).send({ subject: 'Phieu bao luu', html });
+    expect(ok.status).toBe(200);
+    const sent = bookingOutbox.at(-1)!;
+    expect(sent.to).toBe(m.email);
+    expect(sent.html).toContain('PHIEU BAO LUU');
+    expect(sent.html).not.toMatch(/<script|onclick/i);
+    const none = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
+    const r2 = await post(rec, none.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const bad = await request(app).post(`/api/tickets/${r2.body.data.ticket.id}/email`).set(hA(rec)).send({ subject: 'x', html });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('NO_EMAIL');
+  });
+
+  it('sign: saves a PDF, mails it to the member once and refuses a second signature', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const m = await prisma.member.create({ data: { code: `TM${uniq()}`, name: 'Khach Ky', phone: phone(), email: `ky${uniq()}@example.com`, branchId: A } });
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90, member: m.id });
+    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const id = r.body.data.ticket.id;
+    expect((await request(app).get(`/api/tickets/${id}/pdf`).set(hA(rec))).status).toBe(404);
+    const ok = await request(app).post(`/api/tickets/${id}/sign`).set(hA(rec)).send({ signature: png });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data).toMatchObject({ signed: true, emailed: true, to: m.email });
+    expect(bookingOutbox.at(-1)).toMatchObject({ to: m.email });
+    const pdf = await request(app).get(`/api/tickets/${id}/pdf`).set(hA(rec)).buffer(true).parse((res, cb) => { const b: Buffer[] = []; res.on('data', (d: Buffer) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b))); });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+    const l = await request(app).get('/api/tickets').query({ type: 'freeze' }).set(hOwn());
+    expect(l.body.data.find((x: { id: string }) => x.id === id)).toMatchObject({ emailed_to: m.email });
+    expect(l.body.data.find((x: { id: string }) => x.id === id).signed_at).toBeTruthy();
+    const again = await request(app).post(`/api/tickets/${id}/sign`).set(hA(rec)).send({ signature: png });
+    expect(again.status).toBe(409);
+  });
+
+  it('sign still saves the PDF when the member has no email', async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
+    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const ok = await request(app).post(`/api/tickets/${r.body.data.ticket.id}/sign`).set(hA(rec)).send({ signature: png });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data).toMatchObject({ signed: true, emailed: false });
+  });
+
+  it('freeze needs a valid until date and an active contract', async () => {
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, days: 90 });
+    const no = await post(own, c.id, { type: 'freeze' }, hOwn as never);
+    expect(no.status).toBe(400);
+    const past = await post(own, c.id, { type: 'freeze', until: iso(today) }, hOwn as never);
+    expect(past.status).toBe(400);
+    const fz = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, days: 90, status: 'frozen' });
+    const bad = await post(own, fz.id, { type: 'freeze', until: iso(addDays(today, 5)) }, hOwn as never);
+    expect(bad.status).toBe(409);
   });
 
   it('transfer refuses the same member and a member of another branch', async () => {
