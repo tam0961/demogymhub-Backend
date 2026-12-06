@@ -135,7 +135,7 @@ function doPost(e) {
     }
     const old = folder.getFilesByName(b.name);
     while (old.hasNext()) old.next().setTrashed(true);
-    const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.pdf), 'application/pdf', b.name));
+    const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.pdf), b.mime || 'application/pdf', b.name));
     return out({ ok: true, url: file.getUrl() });
   } catch (err) {
     return out({ ok: false, error: String(err) });

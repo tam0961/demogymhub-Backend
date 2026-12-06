@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { audit } from '../../lib/audit';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
+import { saveTemplateToDrive } from './drive';
 import { CONTRACT_MEMBER_HTML, CONTRACT_PT_GROUP_HTML, CONTRACT_PT_HTML, FREEZE_FORM_HTML, TRANSFER_FORM_HTML } from './contract-defaults';
 
 const KEY = 'print_templates';
@@ -49,6 +50,16 @@ async function getStored(): Promise<Record<string, Tpl>> {
   const p = stored.safeParse(row?.value);
   return p.success ? p.data : {};
 }
+const HIST_KEY = 'print_templates_history';
+const MAX_VERSIONS = 10;
+type Version = Tpl & { saved_at: string; by: string };
+const histSchema = z.record(z.string(), z.array(z.object({ title: z.string(), body: z.string(), saved_at: z.string(), by: z.string() })));
+async function getHistory(): Promise<Record<string, Version[]>> {
+  const row = await prisma.setting.findUnique({ where: { key: HIST_KEY } });
+  const p = histSchema.safeParse(row?.value);
+  return p.success ? p.data : {};
+}
+const saveHistory = (value: Record<string, Version[]>) => prisma.setting.upsert({ where: { key: HIST_KEY }, create: { key: HIST_KEY, value }, update: { value } });
 const save = (value: Record<string, Tpl>) => prisma.setting.upsert({ where: { key: KEY }, create: { key: KEY, value }, update: { value } });
 const keyOf = (v: unknown) => z.enum(TEMPLATE_KEYS).parse(v);
 
@@ -64,8 +75,26 @@ printRouter.put('/:key', authorize('system.manage_settings'), async (req, res) =
   const key = keyOf(req.params.key);
   const b = tplSchema.parse(req.body);
   await save({ ...(await getStored()), [key]: b });
+  const savedAt = new Date();
+  const hist = await getHistory();
+  hist[key] = [{ title: b.title, body: b.body, saved_at: savedAt.toISOString(), by: req.auth!.userId }, ...(hist[key] ?? [])].slice(0, MAX_VERSIONS);
+  await saveHistory(hist);
   await audit(req.auth!.userId, 'print_template.updated', { key }, req.ip);
-  res.json({ data: { key, ...b, is_default: false } });
+  const stamp = new Date(savedAt.getTime() + 7 * 3600_000).toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  const drive = await saveTemplateToDrive(`Mẫu ${key} ${stamp}.html`, b.body);
+  res.json({ data: { key, ...b, is_default: false, drive } });
+});
+
+printRouter.get('/:key/versions', authorize('contracts.read'), async (req, res) => {
+  const key = keyOf(req.params.key);
+  res.json({ data: ((await getHistory())[key] ?? []).map((v, i) => ({ index: i, title: v.title, saved_at: v.saved_at, size: v.body.length })) });
+});
+
+printRouter.get('/:key/versions/:index', authorize('contracts.read'), async (req, res) => {
+  const key = keyOf(req.params.key);
+  const v = ((await getHistory())[key] ?? [])[Number(req.params.index)];
+  if (!v) return void res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Version not found' } });
+  res.json({ data: { title: v.title, body: v.body, saved_at: v.saved_at } });
 });
 
 printRouter.delete('/:key', authorize('system.manage_settings'), async (req, res) => {

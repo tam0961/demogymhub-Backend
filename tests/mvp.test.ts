@@ -439,6 +439,21 @@ describe('contract lifecycle', () => {
     await vi.waitFor(() => expect(bookingOutbox.some((m) => m.to === 'signed-mail@example.com' && m.subject.includes(contract.code))).toBe(true), { timeout: 5000 });
   });
 
+  it('print template save keeps the latest as the template and a version history', async () => {
+    const put = (title: string, body: string) => request(app).put('/api/settings/print-templates/contract_member').set(h('owner')).send({ title, body });
+    const first = await put('V1', '<p>one</p>');
+    expect(first.status).toBe(200);
+    expect(first.body.data.drive).toEqual({ status: 'none' });
+    await put('V2', '<p>two</p>');
+    const list = await request(app).get('/api/settings/print-templates').set(h('owner'));
+    expect(list.body.data.find((t: { key: string }) => t.key === 'contract_member')).toMatchObject({ title: 'V2', body: '<p>two</p>', is_default: false });
+    const versions = await request(app).get('/api/settings/print-templates/contract_member/versions').set(h('owner'));
+    expect(versions.body.data.map((v: { title: string }) => v.title)).toEqual(['V2', 'V1']);
+    const old = await request(app).get('/api/settings/print-templates/contract_member/versions/1').set(h('owner'));
+    expect(old.body.data).toMatchObject({ title: 'V1', body: '<p>one</p>' });
+    await request(app).delete('/api/settings/print-templates/contract_member').set(h('owner')).expect(200);
+  });
+
   it('renew, freeze, unfreeze, cancel and invalid transitions', async () => {
     const { contract, member } = await seedContract({ status: 'active' });
     const renew = await request(app).post(`/api/contracts/${contract.id}/renew`).set(h('receptionist')).send({});
