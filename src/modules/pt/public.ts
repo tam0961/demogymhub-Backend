@@ -5,7 +5,7 @@ import { dayRange, vnDayOf } from '../../lib/dates';
 import { conflict, HttpError, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { hit, redis } from '../../lib/redis';
-import { ptEligibility } from '../contracts/service';
+import { memberStartsLater, ptEligibility } from '../contracts/service';
 import { enqueueSheetWrites } from '../sheetsync/write';
 import { sendBookingMails, syncCalendar } from './booking-mail';
 import { lockAt, registerInTx } from './classes';
@@ -63,8 +63,8 @@ publicRouter.get('/member', async (req, res) => {
   const lookups = await hit('pub:lookup', 60);
   if (lookups.count > 90) throw new HttpError(429, 'RATE', 'Too many lookups, try again shortly');
   const phone = normalizePhone(z.string().min(6).max(20).parse(req.query.phone));
-  const m = await prisma.member.findUnique({ where: { phone }, select: { name: true, email: true } });
-  res.json({ data: m ? { found: true, name: m.name, email: maskEmail(m.email) } : { found: false } });
+  const m = await prisma.member.findUnique({ where: { phone }, select: { id: true, name: true, email: true } });
+  res.json({ data: m ? { found: true, name: m.name, email: maskEmail(m.email), starts_on: await memberStartsLater(m.id) } : { found: false } });
 });
 
 const bookSchema = z.object({
@@ -84,6 +84,7 @@ const REASON: Record<string, string> = {
   CLASS_LOCKED: 'closed',
   CLASS_STARTED: 'closed',
   CLASS_CLOSED: 'closed',
+  CLASS_BEFORE_START: 'before_start',
   ALREADY_REGISTERED: 'duplicate',
   NO_SESSIONS: 'no_sessions',
 };
@@ -102,11 +103,13 @@ publicRouter.post('/book', async (req, res) => {
   const member = await prisma.member.findUnique({ where: { phone } });
   if (!member) throw new HttpError(404, 'NO_MEMBER', 'Phone number is not a member');
   const elig = await ptEligibility(member.id);
-  if (!elig.member_package.ok) throw conflict('MEMBER_PACKAGE_EXPIRED', 'Member package is no longer valid');
+  const startsOn = elig.member_package.ok ? null : await memberStartsLater(member.id);
+  if (!elig.member_package.ok && !startsOn) throw conflict('MEMBER_PACKAGE_EXPIRED', 'Member package is no longer valid');
 
   const dupKey = `pub:dup:${phone}:${crypto.createHash('sha1').update([...ids].sort().join(',')).digest('hex')}`;
   if ((await redis.set(dupKey, '1', 'EX', 10, 'NX')) === null) throw new HttpError(409, 'DUPLICATE', 'This booking was just submitted');
   const lockCheck = (startAt: Date) => {
+    if (startsOn && vnDayOf(startAt) < startsOn) throw conflict('CLASS_BEFORE_START', 'Member package has not started on this day');
     if (new Date() >= lockAt(startAt)) throw conflict('CLASS_LOCKED', 'Registration is locked from 21:00 the day before the class');
   };
   try {
@@ -115,7 +118,7 @@ publicRouter.post('/book', async (req, res) => {
       const done: { reg_id: string; class_id: string; start_at: Date; end_at: Date; muscle_group: string | null }[] = [];
       for (const id of ids) {
         try {
-          const reg = await registerInTx(tx, { classId: id, member, createdBy: null, source: 'web', lockCheck });
+          const reg = await registerInTx(tx, { classId: id, member, createdBy: null, source: 'web', asOfClassDay: !!startsOn, lockCheck });
           done.push({ reg_id: reg.id, class_id: id, start_at: reg.class.startAt, end_at: reg.class.endAt, muscle_group: reg.class.muscleGroup });
         } catch (e) {
           if (e instanceof HttpError) failed.push({ class_id: id, reason: REASON[e.code] ?? 'error' });

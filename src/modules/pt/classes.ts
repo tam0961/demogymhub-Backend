@@ -336,8 +336,8 @@ classesRouter.post('/:id/lock', authorize('pt_sessions.create'), async (req, res
   res.json({ data: classToApi(out) });
 });
 
-async function pickGroupContract(tx: Tx, memberId: string, branchId: string) {
-  const today = dateOnly(todayVN());
+async function pickGroupContract(tx: Tx, memberId: string, branchId: string, asOf?: string) {
+  const today = dateOnly(asOf ?? todayVN());
   const all = await tx.contract.findMany({
     where: { memberId, branchId, status: { in: ['active', 'expired'] }, package: { OR: [{ category: 'pt_group' }, { displayGroup: 'pt_group' }] } },
   });
@@ -385,7 +385,7 @@ async function promoteWaitlist(tx: Tx, classId: string, by: string | null) {
 
 export async function registerInTx(
   tx: Tx,
-  o: { classId: string; member: { id: string; name: string; phone: string; email: string | null }; createdBy: string | null; source: string; waitlist?: boolean; lockCheck: (startAt: Date) => void },
+  o: { classId: string; member: { id: string; name: string; phone: string; email: string | null }; createdBy: string | null; source: string; waitlist?: boolean; asOfClassDay?: boolean; lockCheck: (startAt: Date) => void },
 ) {
     await lockKey(tx, 'class:' + o.classId);
     const cur = await tx.groupClass.findUniqueOrThrow({ where: { id: o.classId } });
@@ -403,7 +403,7 @@ export async function registerInTx(
       });
     }
 
-    const pick = await pickGroupContract(tx, o.member.id, cur.branchId);
+    const pick = await pickGroupContract(tx, o.member.id, cur.branchId, o.asOfClassDay ? vnDayOf(cur.startAt) : undefined);
     if (!pick) throw conflict('NO_SESSIONS', 'Member has no usable PT group package with sessions left');
     await tx.contract.update({ where: { id: pick.id }, data: { sessionsLeft: { decrement: 1 } } });
     const created = await tx.groupRegistration.create({

@@ -429,6 +429,17 @@ export type PtEligibility = {
  * 2) the PT package is still usable: for 1:1 PT, today is not past the HSD (end date + 3 months for 30 sessions or fewer,
  *    + 6 months above); for PT 1:2 and PT group there is no HSD, the contract must be active and not past its end date.
  */
+export async function memberStartsLater(memberId: string, now = new Date()): Promise<string | null> {
+  const today = dateOnly(todayVN(now));
+  const rows = await prisma.contract.findMany({
+    where: { memberId, status: 'active', package: { category: { in: [...MEMBER_CATEGORIES] } } },
+    select: { startDate: true, endDate: true },
+  });
+  if (rows.some((r) => (!r.startDate || r.startDate <= today) && (!r.endDate || r.endDate >= today))) return null;
+  const later = rows.filter((r) => r.startDate && r.startDate > today).sort((a, b) => a.startDate!.getTime() - b.startDate!.getTime())[0];
+  return later ? fmtDate(later.startDate) : null;
+}
+
 export async function ptEligibility(memberId: string, now = new Date()): Promise<PtEligibility> {
   const today = dateOnly(todayVN(now));
   const rows = await prisma.contract.findMany({

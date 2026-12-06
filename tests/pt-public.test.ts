@@ -108,6 +108,21 @@ describe('public class booking', () => {
     expect((await request(app).post('/api/public/book').send({ phone: fresh.member.phone, class_ids: [cls.id] })).status).toBe(201);
   });
 
+  it('lets a member whose package starts later book classes from the start day', async () => {
+    const id = u();
+    const start = new Date(`${visibleWeek().to}T00:00:00Z`);
+    const m = await prisma.member.create({ data: { code: `P${id}`, name: `Later ${id}`, phone: `07${String(10000000 + Math.floor(Math.random() * 8999999)).slice(0, 8)}`, branchId: nb } });
+    const mpkg = await prisma.package.create({ data: { name: `Mem ${id}`, type: 'month', durationDays: 30, price: 1, branchId: nb } });
+    await prisma.contract.create({ data: { code: `CM${id}`, memberId: m.id, packageId: mpkg.id, branchId: nb, status: 'active', totalAmount: 1, startDate: start } });
+    const gpkg = await prisma.package.create({ data: { name: `Grp ${id}`, type: 'session', category: 'pt_group', sessions: 2, price: 1, branchId: nb } });
+    const g = await prisma.contract.create({ data: { code: `CG${id}`, memberId: m.id, packageId: gpkg.id, branchId: nb, status: 'active', totalAmount: 1, sessionsTotal: 2, sessionsLeft: 2, startDate: start } });
+    const look = await request(app).get('/api/public/member').query({ phone: m.phone });
+    expect(look.body.data.starts_on).toBe(visibleWeek().to);
+    const r = await request(app).post('/api/public/book').send({ phone: m.phone, class_ids: [classA] });
+    expect(r.status).toBe(201);
+    expect((await prisma.contract.findUniqueOrThrow({ where: { id: g.id } })).sessionsLeft).toBe(1);
+  });
+
   it('refuses more than five sessions', async () => {
     const ids = [0, 1, 2, 3, 4, 5].map((i) => `00000000-0000-4000-8000-00000000000${i}`);
     expect((await request(app).post('/api/public/book').send({ phone: memberPhone, class_ids: ids })).status).toBe(400);
