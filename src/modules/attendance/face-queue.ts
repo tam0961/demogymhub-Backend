@@ -23,7 +23,7 @@ export async function queueFaceJobs(member: { id: string; code: string; branchId
 }
 
 /** After a contract is activated: a member who already has a face id gets the new farthest end date pushed to the devices of their branch. */
-export async function queueValidityJobs(memberId: string, userId: string, ip?: string): Promise<number> {
+export async function queueValidityJobs(memberId: string, userId: string | null, ip?: string): Promise<number> {
   try {
     const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, branchId: true, faceId: true } });
     if (!m?.faceId) return 0;

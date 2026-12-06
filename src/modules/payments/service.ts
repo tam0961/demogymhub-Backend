@@ -4,6 +4,7 @@ import { audit } from '../../lib/audit';
 import { conflict } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { addEvent, lockContract, recalcPaid } from '../contracts/service';
+import { activateContract } from '../contracts/activate';
 
 export const newRef = () => `GH${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
 
@@ -30,6 +31,10 @@ export async function confirmPayment(paymentId: string, byUser: string | null, s
     return { payment: fresh, replay: false };
   });
   if (!result.replay) {
+    const after = await prisma.contract.findUnique({ where: { id: contractId }, select: { status: true, paidAmount: true, totalAmount: true } });
+    if (after?.status === 'signed' && after.paidAmount >= after.totalAmount) {
+      await activateContract(contractId, byUser, ip, { allow_debt: false }).catch(() => undefined);
+    }
     await audit(byUser, source === 'webhook' ? 'payment.webhook_confirmed' : 'payment.confirmed', {
       payment_id: paymentId,
       ref: first.ref,

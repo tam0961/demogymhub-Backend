@@ -155,7 +155,7 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
       const c = await tx.contract.findUniqueOrThrow({ where: { id: contract.id } });
       if (['cancelled', 'expired'].includes(c.status)) throw conflict('INVALID_STATE', `Contract is ${c.status}`);
       if (b.amount > c.totalAmount - c.paidAmount) throw badRequest('AMOUNT_EXCEEDS_DEBT', 'Amount exceeds remaining debt');
-      const cash = b.method === 'cash';
+      const cash = b.method === 'cash' || b.method === 'transfer';
       const p = await tx.payment.create({
         data: {
           contractId: c.id,
@@ -173,7 +173,7 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
       });
       if (cash) {
         const paid = await recalcPaid(tx, c.id, true);
-        await addEvent(tx, c.id, 'payment_confirmed', userId, 'cash', { payment_id: p.id, amount: p.amount, method: 'cash', paid_amount: paid });
+        await addEvent(tx, c.id, 'payment_confirmed', userId, b.method, { payment_id: p.id, amount: p.amount, method: b.method, paid_amount: paid });
       } else {
         await addEvent(tx, c.id, 'payment_created', userId, null, { payment_id: p.id, amount: p.amount, method: p.method, ref: p.ref });
       }
