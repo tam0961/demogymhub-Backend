@@ -80,8 +80,7 @@ printRouter.put('/:key', authorize('system.manage_settings'), async (req, res) =
   hist[key] = [{ title: b.title, body: b.body, saved_at: savedAt.toISOString(), by: req.auth!.userId }, ...(hist[key] ?? [])].slice(0, MAX_VERSIONS);
   await saveHistory(hist);
   await audit(req.auth!.userId, 'print_template.updated', { key }, req.ip);
-  const stamp = new Date(savedAt.getTime() + 7 * 3600_000).toISOString().slice(0, 16).replace('T', '-').replace(':', '');
-  const drive = await saveTemplateToDrive(`Mẫu ${key} ${stamp}.html`, b.body);
+  const drive = await saveTemplateToDrive(`Mẫu ${b.title.replace(/[\/:*?"<>|]+/g, ' ').trim()}.html`, b.body);
   res.json({ data: { key, ...b, is_default: false, drive } });
 });
 

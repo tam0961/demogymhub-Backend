@@ -37,7 +37,15 @@ export const validScriptUrl = (s: string) => s === '' || SCRIPT_RE.test(s);
 export const validFolderId = (s: string) => s === '' || FOLDER_RE.test(s);
 export const folderIdOf = (input: string) => input.match(/\/folders\/([\w-]+)/)?.[1] ?? input.trim();
 
-async function mirror(contractId: string, code: string, memberName: string, pdf: Buffer) {
+const TYPE_LABEL: Record<string, string> = { pt_1on1: 'PT', pt_1on2: 'PT', pt_group: 'PT nhóm' };
+const safeName = (s: string) => s.replace(/[\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const contractFileName = (category: string, memberName: string, code: string) => `Hợp đồng ${TYPE_LABEL[category] ?? 'member'} ${safeName(memberName)} ${safeName(code)}.pdf`;
+export const monthFolder = (now = new Date()) => {
+  const v = new Date(now.getTime() + 7 * 3600_000);
+  return `${String(v.getUTCMonth() + 1).padStart(2, '0')}/${v.getUTCFullYear()}`;
+};
+
+async function mirror(contractId: string, category: string, code: string, memberName: string, pdf: Buffer) {
   const cfg = await getDriveCfg();
   if (!cfg.url || !cfg.secret) return;
   let url: string | null = null;
@@ -47,7 +55,7 @@ async function mirror(contractId: string, code: string, memberName: string, pdf:
       method: 'POST',
       redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ key: cfg.secret, action: 'save_contract', folder_id: cfg.folderId, name: `${code} - ${memberName}.pdf`, pdf: pdf.toString('base64') }),
+      body: JSON.stringify({ key: cfg.secret, action: 'save_contract', folder_id: cfg.folderId, name: contractFileName(category, memberName, code), subfolder: monthFolder(), pdf: pdf.toString('base64') }),
       signal: AbortSignal.timeout(120_000),
     });
     if (!res.ok) throw new Error(`Apps Script trả mã ${res.status}`);
@@ -73,7 +81,7 @@ export async function storeContractFile(contractId: string, withMirror = true) {
     create: { contractId, data, driveUrl: null, driveError: null },
     update: { data, driveUrl: null, driveError: null },
   });
-  if (withMirror) await mirror(contractId, c.code, c.member.name, pdf);
+  if (withMirror) await mirror(contractId, c.package.category, c.code, c.member.name, pdf);
   return pdf;
 }
 
@@ -111,9 +119,9 @@ export async function storeAndMailSigned(ids: string[]) {
 }
 
 export async function retryMirror(contractId: string) {
-  const f = await prisma.contractFile.findUnique({ where: { contractId }, select: { data: true, contract: { select: { code: true, member: { select: { name: true } } } } } });
+  const f = await prisma.contractFile.findUnique({ where: { contractId }, select: { data: true, contract: { select: { code: true, member: { select: { name: true } }, package: { select: { category: true } } } } } });
   if (!f) return storeContractFile(contractId);
-  await mirror(contractId, f.contract.code, f.contract.member.name, Buffer.from(f.data));
+  await mirror(contractId, f.contract.package.category, f.contract.code, f.contract.member.name, Buffer.from(f.data));
   return Buffer.from(f.data);
 }
 
@@ -132,6 +140,10 @@ function doPost(e) {
     } else {
       const it = DriveApp.getFoldersByName(FOLDER_NAME);
       folder = it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);
+    }
+    if (b.subfolder) {
+      const sub = folder.getFoldersByName(b.subfolder);
+      folder = sub.hasNext() ? sub.next() : folder.createFolder(b.subfolder);
     }
     const old = folder.getFilesByName(b.name);
     while (old.hasNext()) old.next().setTrashed(true);
