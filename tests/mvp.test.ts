@@ -1,9 +1,10 @@
 import crypto from 'crypto';
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { addDays, dateOnly, todayVN } from '../src/lib/dates';
 import { expireContracts } from '../src/modules/contracts/service';
+import { bookingOutbox } from '../src/modules/pt/booking-mail';
 import { assignRole } from '../src/modules/rbac/service';
 import { app, branchId, login, makeUser, tokenFor } from './helpers';
 
@@ -429,6 +430,13 @@ describe('contract lifecycle', () => {
     const ok = await request(app).post(`/api/contracts/${contract.id}/activate`).set(h('branch_manager')).send({ allow_debt: true, start_date: iso10(addDays(today(), 2)) });
     expect(ok.status).toBe(200);
     expect(ok.body.data).toMatchObject({ status: 'active', debt_amount: 400000, start_date: iso10(addDays(today(), 2)), end_date: iso10(addDays(today(), 32)) });
+  });
+
+  it('emails the signed contract PDF to the member when an address is on file', async () => {
+    const { contract, member } = await seedContract({ status: 'draft' });
+    await prisma.member.update({ where: { id: member.id }, data: { email: 'signed-mail@example.com' } });
+    await request(app).post(`/api/contracts/${contract.id}/sign`).set(h('receptionist')).send({ signature: 'data:image/png;base64,iVBORw0KGgo=' }).expect(200);
+    await vi.waitFor(() => expect(bookingOutbox.some((m) => m.to === 'signed-mail@example.com' && m.subject.includes(contract.code))).toBe(true), { timeout: 5000 });
   });
 
   it('renew, freeze, unfreeze, cancel and invalid transitions', async () => {

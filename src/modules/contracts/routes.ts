@@ -9,7 +9,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed, can } from '../rbac/service';
 import { contractPdf } from './pdf';
-import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirror, saveDriveCfg, storeInBackground, validFolderId, validScriptUrl } from './files';
+import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirror, saveDriveCfg, storeAndMailSigned, storeInBackground, validFolderId, validScriptUrl } from './files';
 import { notifyContract } from '../zalo/service';
 import { queueValidityJobs } from '../attendance/face-queue';
 import { nextContractCode } from './codes';
@@ -493,7 +493,7 @@ contractsRouter.post('/:id/sign', authorize('contracts.sign'), async (req, res) 
   });
   await audit(userId, 'contract.signed', { contract_id: cur.id, code: cur.code }, req.ip, cur.id);
   const kidIds = (await prisma.contract.findMany({ where: { bundleOfId: id, status: 'signed' }, select: { id: true } })).map((k) => k.id);
-  storeInBackground([id, ...kidIds]);
+  void storeAndMailSigned([id, ...kidIds]);
   res.json({ data: contractToApi(c) });
 });
 
