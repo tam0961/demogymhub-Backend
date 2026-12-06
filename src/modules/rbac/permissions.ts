@@ -150,6 +150,8 @@ export const ROLES: RoleDef[] = [
       'inbody.read',
       'inbody.create',
       'mealplan.read',
+      'mealplan.create',
+      'mealplan.update',
       'me.read',
     ],
   },

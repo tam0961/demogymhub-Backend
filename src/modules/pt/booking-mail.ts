@@ -29,10 +29,12 @@ export async function syncCalendar(action: 'calendar_create' | 'calendar_delete'
   await Promise.all(lines.map((l) => callWebhook({ action, title: `Lớp ${l.muscle_group ?? 'PT nhóm'} - ${memberName}`, date: l.date, start: l.start, end: l.end })));
 }
 
-async function deliver(to: string, subject: string, html: string, cc?: string) {
+export interface MailFile { filename: string; content: string }
+
+export async function deliver(to: string, subject: string, html: string, cc?: string, files?: MailFile[]) {
   if (config.APP_ENV === 'test') bookingOutbox.push({ to, cc, subject, html });
   if (config.MAIL_WEBHOOK_URL && config.MAIL_WEBHOOK_SECRET) {
-    await callWebhook({ action: 'mail', to, cc, subject, html });
+    await callWebhook({ action: 'mail', to, cc, subject, html, ...(files?.length ? { attachments: files.map((f) => ({ name: f.filename, base64: f.content })) } : {}) });
     return;
   }
   if (!config.MAIL_API_KEY || !config.MAIL_FROM) {
@@ -42,7 +44,7 @@ async function deliver(to: string, subject: string, html: string, cc?: string) {
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.MAIL_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: config.MAIL_FROM, to: [to], ...(cc ? { cc: [cc] } : {}), subject, html }),
+    body: JSON.stringify({ from: config.MAIL_FROM, to: [to], ...(cc ? { cc: [cc] } : {}), subject, html, ...(files?.length ? { attachments: files } : {}) }),
   });
   if (!r.ok) logger.warn({ to, status: r.status }, 'booking mail failed');
 }

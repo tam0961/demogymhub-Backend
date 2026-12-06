@@ -142,11 +142,13 @@ type CurRow = {
   sessionsLeft: number | null;
   createdAt: Date;
   sessionsTotal: number | null;
+  durationDays: number | null;
+  renewedFromId: string | null;
   packageName: string | null;
   package: { name: string; type: string; category: string };
 };
 
-function currentToApi(r: CurRow, nextStartDate: string | null = null) {
+function currentToApi(r: CurRow, nextStartDate: string | null = null, endOverride: Date | null = null, nextPackage: { package_name: string; start_date: string | null } | null = null) {
   return {
     id: r.id,
     code: r.code,
@@ -154,9 +156,10 @@ function currentToApi(r: CurRow, nextStartDate: string | null = null) {
     package_name: r.packageName ?? r.package.name,
     package_type: r.package.type,
     start_date: fmtDate(r.startDate),
-    end_date: fmtDate(r.endDate),
+    end_date: fmtDate(endOverride ?? r.endDate),
     sessions_left: r.sessionsLeft,
     next_start_date: nextStartDate,
+    next_package: nextPackage,
   };
 }
 
@@ -214,6 +217,8 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
       endDate: true,
       sessionsLeft: true,
       sessionsTotal: true,
+      durationDays: true,
+      renewedFromId: true,
       packageName: true,
       createdAt: true,
       package: { select: { name: true, type: true, category: true } },
@@ -257,7 +262,59 @@ export async function memberContractSummaries(memberIds: string[], now = new Dat
       }
     }
   }
-  for (const [m, r] of bestMember) current.set(m, currentToApi(r, started.has(m) ? null : fmtDate(nextStart.get(m) ?? null)));
+  const memberRows = new Map<string, CurRow[]>();
+  for (const r of rows) {
+    if (!(MEMBER_CATEGORIES as readonly string[]).includes(r.package.category)) continue;
+    const l = memberRows.get(r.memberId);
+    if (l) l.push(r);
+    else memberRows.set(r.memberId, [r]);
+  }
+  for (const [m, best] of bestMember) {
+    const list = memberRows.get(m) ?? [best];
+    let base = best;
+    if (best.startDate && best.startDate > today && (best.status === 'active' || best.status === 'frozen')) {
+      const startedRows = list.filter((x) => (x.status === 'active' || x.status === 'frozen') && !(x.startDate && x.startDate > today));
+      for (const x of startedRows) if (base === best || better(x, base)) base = x;
+    }
+    let chainEnd = base.endDate;
+    let extended = false;
+    const used = new Set<string>([base.id]);
+    if ((base.status === 'active' || base.status === 'frozen') && chainEnd) {
+      for (let i = 0; i < 12; i++) {
+        const nextDay = addDays(chainEnd, 1).getTime();
+        let pick: { r: CurRow; end: Date } | null = null;
+        for (const r of list) {
+          if (used.has(r.id) || (r.status !== 'active' && r.status !== 'signed')) continue;
+          let end: Date | null = null;
+          if (r.startDate) {
+            if (r.startDate.getTime() > nextDay) continue;
+            end = r.endDate ?? (r.durationDays ? addDays(r.startDate, r.durationDays) : null);
+          } else {
+            if (!r.renewedFromId || !used.has(r.renewedFromId)) continue;
+            end = r.durationDays ? addDays(chainEnd, 1 + r.durationDays) : null;
+          }
+          if (!end || end <= chainEnd) continue;
+          if (!pick || end > pick.end) pick = { r, end };
+        }
+        if (!pick) break;
+        used.add(pick.r.id);
+        chainEnd = pick.end;
+        extended = true;
+      }
+    }
+    let nextPkg: { package_name: string; start_date: string | null } | null = null;
+    if (base.status === 'active' || base.status === 'frozen') {
+      let nx: CurRow | null = null;
+      for (const r of list) {
+        if (used.has(r.id) || (r.status !== 'active' && r.status !== 'signed')) continue;
+        if (r.endDate && chainEnd && r.endDate <= chainEnd) continue;
+        if (!nx || (r.startDate ?? new Date(8.64e15)) < (nx.startDate ?? new Date(8.64e15))) nx = r;
+      }
+      if (nx) nextPkg = { package_name: nx.packageName ?? nx.package.name, start_date: fmtDate(nx.startDate) };
+    }
+    const nextStartDate = started.has(m) || base !== best ? null : fmtDate(nextStart.get(m) ?? null);
+    current.set(m, currentToApi(base, nextStartDate, extended ? chainEnd : null, nextPkg));
+  }
   for (const [m, r] of bestPt) pt.set(m, ptToApi(r, today));
   return { current, pt };
 }

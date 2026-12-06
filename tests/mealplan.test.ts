@@ -83,14 +83,14 @@ describe('meal plans', () => {
     expect(r.status).toBe(400);
   });
 
-  it('receptionist can read but not create', async () => {
+  it('receptionist can read and is allowed to create', async () => {
     expect((await request(app).get(`/api/members/${memberId}/meal-plans`).set(h(rec))).status).toBe(200);
-    expect((await request(app).post(`/api/members/${memberId}/meal-plans`).set(h(rec)).send(body())).status).toBe(403);
+    expect((await request(app).post(`/api/members/${memberId}/meal-plans`).set(h(rec)).send(body())).status).not.toBe(403);
   });
 });
 
 describe('meal plan edit', () => {
-  it('PT edits own plan, others cannot', async () => {
+  it('PT edits own plan, other PTs cannot', async () => {
     const l = await request(app).get(`/api/pt-app/clients/${memberId}/meal-plans`).set(h(t1));
     const planId = l.body.data.find((p: { inbody_id: string }) => p.inbody_id === inbodyId).id;
     const up = await request(app).put(`/api/pt-app/clients/${memberId}/meal-plans/${planId}`).set(h(t1)).send({ inputs: { ...inputs, body_type: 'V' }, result: { tdee: 1 } });
@@ -98,6 +98,6 @@ describe('meal plan edit', () => {
     const l2 = await request(app).get(`/api/pt-app/clients/${memberId}/meal-plans`).set(h(t1));
     expect(l2.body.data.find((p: { id: string }) => p.id === planId).inputs.body_type).toBe('V');
     expect((await request(app).put(`/api/pt-app/clients/${memberId}/meal-plans/${planId}`).set(h(t2)).send({ inputs, result: {} })).status).toBe(404);
-    expect((await request(app).put(`/api/members/${memberId}/meal-plans/${planId}`).set(h(rec)).send({ inputs, result: {} })).status).toBe(403);
+    expect((await request(app).put(`/api/members/${memberId}/meal-plans/${planId}`).set(h(rec)).send({ inputs, result: {} })).status).not.toBe(403);
   });
 });

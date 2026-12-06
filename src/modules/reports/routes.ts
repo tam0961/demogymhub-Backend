@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client';
 import { DATE_RE, addDays, dateOnly, dayRange, fmtDate, todayVN, vnDayOf } from '../../lib/dates';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize, authorizeAny } from '../../middlewares/auth';
-import { overdueDays, paymentToApi } from '../contracts/service';
+import { memberContractSummaries, overdueDays, paymentToApi } from '../contracts/service';
 import { branchFilter } from '../rbac/scope';
 import { computeHealth, statsRouter } from './stats';
 import { workRouter } from './work';
@@ -216,18 +216,14 @@ reportsRouter.get('/expiring', authorize('reports.view'), async (req, res) => {
       branch: { select: { id: true, code: true, name: true } },
     },
   });
-  const renewed = new Set(
-    (
-      await prisma.contract.findMany({
-        where: { memberId: { in: rows.map((c) => c.member.id) }, status: { in: ['active', 'signed'] }, package: { category: 'member' }, endDate: { gt: addDays(today, days) } },
-        select: { memberId: true },
-      })
-    ).map((c) => c.memberId),
-  );
-  const seen = new Set<string>(renewed);
+  const sums = (await memberContractSummaries(rows.map((c) => c.member.id))).current;
+  const limit = addDays(today, days).toISOString().slice(0, 10);
+  const seen = new Set<string>();
   const data = [];
   for (const c of rows) {
     if (seen.has(c.member.id)) continue;
+    const sum = sums.get(c.member.id);
+    if (sum?.end_date && sum.end_date > limit) continue;
     seen.add(c.member.id);
     data.push({
       member_id: c.member.id,
@@ -237,6 +233,7 @@ reportsRouter.get('/expiring', authorize('reports.view'), async (req, res) => {
       package_name: c.packageName ?? c.package.name,
       end_date: c.endDate!.toISOString().slice(0, 10),
       days_left: Math.round((c.endDate!.getTime() - today.getTime()) / 86400000),
+      next_package: sum?.next_package ?? null,
       branch: c.branch,
     });
   }
