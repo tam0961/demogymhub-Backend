@@ -68,3 +68,21 @@ describe('inbody records', () => {
     expect(await prisma.accessAudit.count({ where: { action: 'inbody.deleted', targetId: id } })).toBe(1);
   });
 });
+
+describe('inbody import by phone and birth year', () => {
+  const row = (phone: string, birth_year: number | undefined, day: string) => ({ phone, ...(birth_year ? { birth_year } : {}), measured_on: day, weight: 70, height: 170, body_fat: 20, muscle: 30 });
+  it('fills a missing birth year, then rejects a different year', async () => {
+    const phone = `093${String(Date.now()).slice(-7)}`;
+    const m = await prisma.member.create({ data: { code: `IY${sfx}`, name: 'IB Year', phone, branchId: A } });
+    const ok = await request(app).post('/api/members/inbody/import').set(h(rec)).send({ rows: [row(phone, 1998, '2026-11-01')] });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.imported).toBe(1);
+    expect(ok.body.data.birth_filled).toBe(1);
+    expect((await prisma.member.findUniqueOrThrow({ where: { id: m.id } })).dob?.getUTCFullYear()).toBe(1998);
+    const bad = await request(app).post('/api/members/inbody/import').set(h(rec)).send({ rows: [row(phone, 1990, '2026-11-02')] });
+    expect(bad.body.data.imported).toBe(0);
+    expect(bad.body.data.unmatched.length).toBe(1);
+    const same = await request(app).post('/api/members/inbody/import').set(h(rec)).send({ rows: [row(phone, undefined, '2026-11-03')] });
+    expect(same.body.data.imported).toBe(1);
+  });
+});

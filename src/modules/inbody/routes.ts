@@ -56,6 +56,7 @@ const names = async (ids: (string | null)[]) => {
 const importSchema = z.object({
   rows: z.array(z.object({
     phone: z.string().min(6).max(30),
+    birth_year: z.number().int().min(1900).max(2100).optional(),
     measured_on: z.string().regex(DATE_RE),
     measured_at: z.string().datetime({ offset: true }).optional(),
     weight: num(20, 300),
@@ -71,16 +72,23 @@ inbodyRouter.post('/inbody/import', authorize('inbody.create'), async (req, res)
   const today = todayVN();
   let imported = 0;
   let duplicate = 0;
+  let birthFilled = 0;
   const unmatched = new Set<string>();
-  const cache = new Map<string, { id: string; branchId: string } | null>();
+  const cache = new Map<string, { id: string; branchId: string; dob: Date | null } | null>();
   for (const r of rows) {
     const phone = normalizePhone(r.phone);
     if (!cache.has(phone)) {
-      const m = await prisma.member.findUnique({ where: { phone }, select: { id: true, branchId: true } });
+      const m = await prisma.member.findUnique({ where: { phone }, select: { id: true, branchId: true, dob: true } });
       cache.set(phone, m && branchAllowed(req.access!, m.branchId) ? m : null);
     }
     const m = cache.get(phone);
     if (!m) { unmatched.add(phone); continue; }
+    if (r.birth_year && m.dob && m.dob.getUTCFullYear() !== r.birth_year) { unmatched.add(`${phone} (năm sinh ${r.birth_year} khác hồ sơ ${m.dob.getUTCFullYear()})`); continue; }
+    if (r.birth_year && !m.dob) {
+      await prisma.member.update({ where: { id: m.id }, data: { dob: dateOnly(`${r.birth_year}-01-01`) } });
+      m.dob = dateOnly(`${r.birth_year}-01-01`);
+      birthFilled++;
+    }
     const day = r.measured_on > today ? today : r.measured_on;
     const at = r.measured_at ? new Date(r.measured_at) : null;
     const exists = await prisma.inbodyRecord.findFirst({ where: at ? { memberId: m.id, source: 'inbody', measuredAt: at } : { memberId: m.id, measuredOn: dateOnly(day), source: 'inbody', weight: r.weight, bodyFat: r.body_fat, muscle: r.muscle }, select: { id: true } });
@@ -88,8 +96,8 @@ inbodyRouter.post('/inbody/import', authorize('inbody.create'), async (req, res)
     await prisma.inbodyRecord.create({ data: { memberId: m.id, measuredOn: dateOnly(day), measuredAt: at, weight: r.weight, height: r.height, bodyFat: r.body_fat, muscle: r.muscle, source: 'inbody', createdBy: userId } });
     imported++;
   }
-  await audit(userId, 'inbody.imported', { imported, duplicate, unmatched: unmatched.size }, req.ip);
-  res.json({ data: { imported, duplicate, unmatched: [...unmatched] } });
+  await audit(userId, 'inbody.imported', { imported, duplicate, birth_filled: birthFilled, unmatched: unmatched.size }, req.ip);
+  res.json({ data: { imported, duplicate, birth_filled: birthFilled, unmatched: [...unmatched] } });
 });
 
 inbodyRouter.get('/:id/inbody', authorize('inbody.read'), async (req, res) => {
