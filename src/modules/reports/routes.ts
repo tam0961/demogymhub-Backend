@@ -130,7 +130,14 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
 
   const freezeWhere = { ...bf, status: 'frozen' as const, frozenUntil: { lte: today } };
 
-  const [draftCount, drafts, unpaidRows, expCount, expiring, refundCount, refunds, freezeCount, freezeDue] = await Promise.all([
+  const dayR = dayRange(todayVN());
+  const now = new Date();
+  const ptWhere = { ...bf, status: 'scheduled' as const, startAt: dayR, endAt: { lt: now } };
+  const leadWhere = { ...bf, OR: [{ status: 'new' as const }, { status: 'trial_booked' as const, trialAt: dayR }] };
+  const ticketWhere = { contract: { ...bf }, createdAt: { gte: addDays(today, -30) }, OR: [{ status: 'pending' }, { status: 'applied', file: { is: null } }] };
+  const znsWhere = { status: 'failed', createdAt: dayR };
+
+  const [draftCount, drafts, unpaidRows, expCount, expiring, refundCount, refunds, freezeCount, freezeDue, ptCount, ptLate, leadCount, leadRows, ticketCount, ticketRows, znsFailed] = await Promise.all([
     prisma.contract.count({ where: { ...bf, status: 'draft' } }),
     prisma.contract.findMany({ where: { ...bf, status: 'draft' }, orderBy: { createdAt: 'asc' }, take: LIMIT, select: { id: true, code: true, ...who } }),
     prisma.contract.findMany({
@@ -153,6 +160,13 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
     }),
     prisma.contract.count({ where: freezeWhere }),
     prisma.contract.findMany({ where: freezeWhere, orderBy: { frozenUntil: 'asc' }, take: LIMIT, select: { id: true, code: true, frozenUntil: true, ...who } }),
+    prisma.ptSession.count({ where: ptWhere }),
+    prisma.ptSession.findMany({ where: ptWhere, orderBy: { startAt: 'asc' }, take: LIMIT, select: { id: true, startAt: true, trainer: { select: { name: true } }, member: { select: { name: true } } } }),
+    prisma.lead.count({ where: leadWhere }),
+    prisma.lead.findMany({ where: leadWhere, orderBy: { createdAt: 'asc' }, take: LIMIT, select: { id: true, name: true, status: true } }),
+    prisma.contractTicket.count({ where: ticketWhere }),
+    prisma.contractTicket.findMany({ where: ticketWhere, orderBy: { createdAt: 'asc' }, take: LIMIT, select: { id: true, contractId: true, type: true, status: true, contract: { select: { member: { select: { name: true } } } } } }),
+    prisma.znsLog.count({ where: znsWhere }),
   ]);
 
   const debtors = unpaidRows
@@ -160,8 +174,15 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
     .filter((c) => c.debt_amount > 0)
     .sort((a, b) => b.overdue_days - a.overdue_days || b.debt_amount - a.debt_amount);
 
+  const dueToday = unpaidRows.filter((c) => c.paymentDueDate && c.paymentDueDate.getTime() === today.getTime() && c.totalAmount - c.paidAmount > 0);
+
   res.json({
     data: {
+      due_today: { count: dueToday.length, total: dueToday.reduce((s, c) => s + c.totalAmount - c.paidAmount, 0) },
+      pt_overdue: { count: ptCount, items: ptLate.map((x) => ({ id: x.id, start_at: x.startAt.toISOString(), trainer_name: x.trainer.name, member_name: x.member?.name ?? '' })) },
+      leads_todo: { count: leadCount, items: leadRows.map((l) => ({ id: l.id, name: l.name, status: l.status })) },
+      pending_tickets: { count: ticketCount, items: ticketRows.map((t) => ({ id: t.id, contract_id: t.contractId, type: t.type, status: t.status, member_name: t.contract.member.name })) },
+      zns_failed: { count: znsFailed },
       awaiting_signature: { count: draftCount, items: drafts.map((c) => ({ id: c.id, code: c.code, member_name: c.member.name })) },
       unpaid: {
         count: debtors.length,
