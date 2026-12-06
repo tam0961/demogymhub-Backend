@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { audit } from '../../lib/audit';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
-import { CONTRACT_MEMBER_HTML, CONTRACT_PT_HTML, FREEZE_FORM_HTML, TRANSFER_FORM_HTML } from './contract-defaults';
+import { CONTRACT_MEMBER_HTML, CONTRACT_PT_GROUP_HTML, CONTRACT_PT_HTML, FREEZE_FORM_HTML, TRANSFER_FORM_HTML } from './contract-defaults';
 
 const KEY = 'print_templates';
-export const TEMPLATE_KEYS = ['contract_member', 'contract_pt', 'contract_deposit', 'freeze_form', 'transfer_form', 'receipt'] as const;
+export const TEMPLATE_KEYS = ['contract_member', 'contract_pt', 'contract_pt_group', 'contract_deposit', 'freeze_form', 'transfer_form', 'receipt'] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
 type Tpl = { title: string; body: string };
 
@@ -18,6 +18,7 @@ const SIGN = 'Hội viên ký tên                                   Nhân viên
 export const DEFAULTS: Record<TemplateKey, Tpl> = {
   contract_member: { title: 'HỢP ĐỒNG HỘI VIÊN', body: CONTRACT_MEMBER_HTML },
   contract_pt: { title: 'HỢP ĐỒNG HUẤN LUYỆN VIÊN CÁ NHÂN', body: CONTRACT_PT_HTML },
+  contract_pt_group: { title: 'HỢP ĐỒNG HUẤN LUYỆN NHÓM', body: CONTRACT_PT_GROUP_HTML },
   contract_deposit: {
     title: 'HỢP ĐỒNG ĐẶT CỌC',
     body: `${HEAD}\n\nSố hợp đồng: {{ma_hop_dong}}      Ngày lập: {{ngay_in}}\n${PARTIES}\n\nGói đăng ký: {{goi_tap}}\nSố tiền đã cọc: {{da_thanh_toan}} / {{tong_tien}} (còn thiếu {{con_thieu}})\n\nĐiều khoản:\n1. Đây là hợp đồng đặt cọc, hội viên chưa được vào tập cho đến khi thanh toán đủ phần giá trị quy định.\n2. Khi thanh toán đủ, hợp đồng chuyển thành hợp đồng gói tập và hội viên ký lại.\n3. Tiền cọc không hoàn lại nếu hội viên không tiếp tục đăng ký.\n\n${SIGN}`,

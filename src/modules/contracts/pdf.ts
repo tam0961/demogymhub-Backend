@@ -44,7 +44,7 @@ export function contractValues(c: PdfContract): Record<string, string> {
   };
 }
 
-export const templateKeyFor = (c: PdfContract): TemplateKey => (isDepositContract(c) ? 'contract_deposit' : PT_CATEGORIES.includes(c.package.category) ? 'contract_pt' : 'contract_member');
+export const templateKeyFor = (c: PdfContract): TemplateKey => (isDepositContract(c) ? 'contract_deposit' : c.package.category === 'pt_group' ? 'contract_pt_group' : PT_CATEGORIES.includes(c.package.category) ? 'contract_pt' : 'contract_member');
 
 const fill = (text: string, v: Record<string, string>) => text.replace(/\{\{(\w+)\}\}/g, (m, k: string) => v[k] ?? m);
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string);
