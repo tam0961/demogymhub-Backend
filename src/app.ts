@@ -66,6 +66,7 @@ export function createApp() {
   if (config.allowedOrigins.length) app.use(cors({ origin: config.allowedOrigins, credentials: true }));
   if (config.APP_ENV !== 'test') app.use(pinoHttp({ logger }));
   app.use('/api/members/:id/meal-plans/email', express.json({ limit: '1500kb' }));
+  app.use('/api/settings/print-templates', express.json({ limit: '1500kb' }));
   app.use(
     express.json({
       limit: '300kb',

@@ -387,18 +387,7 @@ export async function expireContracts(now = new Date()) {
       await syncMemberStatus(tx, c.memberId);
     });
   }
-  const thaw = await prisma.contract.findMany({ where: { status: 'frozen', frozenUntil: { lt: today } }, select: { id: true, memberId: true } });
-  let unfrozen = 0;
-  for (const c of thaw) {
-    await prisma.$transaction(async (tx) => {
-      const r = await tx.contract.updateMany({ where: { id: c.id, status: 'frozen' }, data: { status: 'active', frozenUntil: null } });
-      if (!r.count) return;
-      unfrozen++;
-      await addEvent(tx, c.id, 'unfrozen', null, 'freeze period ended');
-      await syncMemberStatus(tx, c.memberId);
-    });
-  }
-  return { expired, unfrozen };
+  return { expired, unfrozen: 0 };
 }
 
 export function startExpireJob(everyMs = 3600_000) {

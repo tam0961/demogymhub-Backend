@@ -167,7 +167,7 @@ const matrix: { name: string; allowed: Role[]; viewOnly?: Role[]; call: (r: Role
   {
     name: 'POST /contracts/:id/freeze',
     allowed: ['super_admin', 'owner', 'branch_manager'],
-    call: async (r) => request(app).post(`/api/contracts/${(await seedContract({ status: 'active' })).contract.id}/freeze`).set(h(r)).send({ days: 5, reason: 'travel' }),
+    call: async (r) => request(app).post(`/api/contracts/${(await seedContract({ status: 'active' })).contract.id}/freeze`).set(h(r)).send({ until: iso10(addDays(today(), 5)), reason: 'travel' }),
   },
   {
     name: 'POST /contracts/:id/unfreeze',
@@ -438,15 +438,16 @@ describe('contract lifecycle', () => {
     expect(renew.body.data).toMatchObject({ status: 'draft', renewed_from_id: contract.id, start_date: iso10(contract.endDate!), member_id: member.id });
     expect((await request(app).post(`/api/contracts/${renew.body.data.id}/renew`).set(h('receptionist')).send({})).body.error.code).toBe('INVALID_STATE');
 
-    const fr = await request(app).post(`/api/contracts/${contract.id}/freeze`).set(h('branch_manager')).send({ days: 10, reason: 'injury' });
-    expect(fr.body.data).toMatchObject({ status: 'frozen', end_date: iso10(addDays(contract.endDate!, 10)), frozen_until: iso10(addDays(today(), 10)) });
+    const fr = await request(app).post(`/api/contracts/${contract.id}/freeze`).set(h('branch_manager')).send({ until: iso10(addDays(today(), 10)), reason: 'injury' });
+    expect(fr.body.data).toMatchObject({ status: 'frozen', end_date: iso10(contract.endDate!), frozen_until: iso10(addDays(today(), 10)) });
     expect((await prisma.member.findUniqueOrThrow({ where: { id: member.id } })).status).toBe('frozen');
-    expect((await request(app).post(`/api/contracts/${contract.id}/freeze`).set(h('branch_manager')).send({ days: 1, reason: 'x' })).status).toBe(409);
+    expect((await request(app).post(`/api/contracts/${contract.id}/freeze`).set(h('branch_manager')).send({ until: iso10(addDays(today(), 1)), reason: 'x' })).status).toBe(409);
     const chk = await request(app).post('/api/checkins').set(h('receptionist')).send({ member_id: member.id });
     expect(chk.body.data).toMatchObject({ result: 'denied', reason: 'FROZEN' });
 
     const un = await request(app).post(`/api/contracts/${contract.id}/unfreeze`).set(h('branch_manager')).send({});
     expect(un.body.data).toMatchObject({ status: 'active', end_date: iso10(contract.endDate!), frozen_until: null });
+    expect((await request(app).get('/api/reports/today-tasks').set(h('branch_manager'))).body.data.freeze_due).toEqual({ count: 0, items: [] });
     expect((await prisma.member.findUniqueOrThrow({ where: { id: member.id } })).status).toBe('active');
     expect((await request(app).post(`/api/contracts/${contract.id}/unfreeze`).set(h('branch_manager')).send({})).body.error.code).toBe('INVALID_STATE');
 

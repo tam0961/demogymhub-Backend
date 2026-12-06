@@ -417,7 +417,9 @@ contractsRouter.get('/:id', authorize('contracts.read'), async (req, res) => {
   const lpm = await lastPaymentMethods([c.id]);
   const actorIds = [...new Set(c.events.map((e) => e.byUser).filter((x): x is string => !!x))];
   const actors = actorIds.length ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } }) : [];
-  res.json({ data: contractToApi(c, { branch: c.branch, last_payment_method: lpm.get(c.id) ?? null, user_names: new Map(actors.map((u) => [u.id, u.name])), bundled: c.bundled }) });
+  const frozenEv = c.status === 'frozen' ? [...c.events].reverse().find((e) => e.type === 'frozen') : undefined;
+  const frozenRemaining = (frozenEv?.diff as { remaining_days?: number } | null)?.remaining_days ?? null;
+  res.json({ data: { ...contractToApi(c, { branch: c.branch, last_payment_method: lpm.get(c.id) ?? null, user_names: new Map(actors.map((u) => [u.id, u.name])), bundled: c.bundled }), frozen_remaining_days: frozenRemaining } });
 });
 
 contractsRouter.get('/:id/training-history', authorize('contracts.read'), async (req, res) => {
@@ -602,7 +604,7 @@ contractsRouter.post('/:id/renew', authorize('contracts.create'), async (req, re
 
 contractsRouter.post('/:id/freeze', authorize('contracts.freeze'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const b = z.object({ days: z.number().int().min(1).max(365), reason }).parse(req.body);
+  const b = z.object({ until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason }).parse(req.body);
   const cur = await scoped(req, id);
   const userId = req.auth!.userId;
   const c = await prisma.$transaction(async (tx) => {
@@ -610,21 +612,23 @@ contractsRouter.post('/:id/freeze', authorize('contracts.freeze'), async (req, r
     const f = await tx.contract.findUniqueOrThrow({ where: { id } });
     if (f.status !== 'active') throw invalid(f, 'freeze');
     const today = dateOnly(todayVN());
-    const newEnd = f.endDate ? addDays(f.endDate, b.days) : null;
+    const until = dateOnly(b.until);
+    if (until <= today || until > addDays(today, 365)) throw invalid(f, 'freeze');
+    const remaining = f.endDate && f.endDate > today ? Math.round((f.endDate.getTime() - today.getTime()) / 86400000) : 0;
     const u = await tx.contract.update({
       where: { id },
-      data: { status: 'frozen', frozenUntil: addDays(today, b.days), endDate: newEnd },
+      data: { status: 'frozen', frozenUntil: until },
       include: { member: true, package: true },
     });
     await addEvent(tx, id, 'frozen', userId, b.reason, {
       status: { from: 'active', to: 'frozen' },
-      days: b.days,
-      end_date: { from: f.endDate?.toISOString().slice(0, 10) ?? null, to: newEnd?.toISOString().slice(0, 10) ?? null },
+      until: b.until,
+      remaining_days: remaining,
     });
     await syncMemberStatus(tx, f.memberId);
     return u;
   });
-  await audit(userId, 'contract.frozen', { contract_id: cur.id, days: b.days, reason: b.reason }, req.ip, cur.id);
+  await audit(userId, 'contract.frozen', { contract_id: cur.id, until: b.until, reason: b.reason }, req.ip, cur.id);
   res.json({ data: contractToApi(c) });
 });
 
@@ -637,8 +641,10 @@ contractsRouter.post('/:id/unfreeze', authorize('contracts.freeze'), async (req,
     const f = await tx.contract.findUniqueOrThrow({ where: { id } });
     if (f.status !== 'frozen') throw invalid(f, 'unfreeze');
     const today = dateOnly(todayVN());
-    const unused = f.frozenUntil && f.frozenUntil > today ? Math.round((f.frozenUntil.getTime() - today.getTime()) / 86400000) : 0;
-    const newEnd = f.endDate ? addDays(f.endDate, -unused) : null;
+    const ev = await tx.contractEvent.findFirst({ where: { contractId: id, type: 'frozen' }, orderBy: { createdAt: 'desc' } });
+    const saved = (ev?.diff as { remaining_days?: number } | null)?.remaining_days;
+    const remaining = typeof saved === 'number' ? saved : f.endDate && f.endDate > today ? Math.round((f.endDate.getTime() - today.getTime()) / 86400000) : 0;
+    const newEnd = f.endDate ? addDays(today, remaining) : null;
     const u = await tx.contract.update({
       where: { id },
       data: { status: 'active', frozenUntil: null, endDate: newEnd },
@@ -646,7 +652,7 @@ contractsRouter.post('/:id/unfreeze', authorize('contracts.freeze'), async (req,
     });
     await addEvent(tx, id, 'unfrozen', userId, null, {
       status: { from: 'frozen', to: 'active' },
-      unused_days: unused,
+      remaining_days: remaining,
       end_date: { from: f.endDate?.toISOString().slice(0, 10) ?? null, to: newEnd?.toISOString().slice(0, 10) ?? null },
     });
     await syncMemberStatus(tx, f.memberId);

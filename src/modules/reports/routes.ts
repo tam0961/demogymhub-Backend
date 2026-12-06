@@ -128,7 +128,9 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
   const expWhere = { ...bf, status: 'active' as const, package: { category: 'member' as const }, endDate: { gte: today, lte: addDays(today, 2) } };
   const refundWhere = { ...bf, status: 'confirmed' as const, refundRequestedAt: { not: null }, refundedAt: null };
 
-  const [draftCount, drafts, unpaidRows, expCount, expiring, refundCount, refunds] = await Promise.all([
+  const freezeWhere = { ...bf, status: 'frozen' as const, frozenUntil: { lte: today } };
+
+  const [draftCount, drafts, unpaidRows, expCount, expiring, refundCount, refunds, freezeCount, freezeDue] = await Promise.all([
     prisma.contract.count({ where: { ...bf, status: 'draft' } }),
     prisma.contract.findMany({ where: { ...bf, status: 'draft' }, orderBy: { createdAt: 'asc' }, take: LIMIT, select: { id: true, code: true, ...who } }),
     prisma.contract.findMany({
@@ -149,6 +151,8 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
       take: LIMIT,
       select: { id: true, amount: true, contract: { select: { code: true } } },
     }),
+    prisma.contract.count({ where: freezeWhere }),
+    prisma.contract.findMany({ where: freezeWhere, orderBy: { frozenUntil: 'asc' }, take: LIMIT, select: { id: true, code: true, frozenUntil: true, ...who } }),
   ]);
 
   const debtors = unpaidRows
@@ -168,6 +172,7 @@ reportsRouter.get('/today-tasks', authorize('contracts.read'), async (req, res) 
         count: expCount,
         items: expiring.map((c) => ({ id: c.id, code: c.code, member_name: c.member.name, end_date: c.endDate!.toISOString().slice(0, 10) })),
       },
+      freeze_due: { count: freezeCount, items: freezeDue.map((c) => ({ id: c.id, code: c.code, member_name: c.member.name, frozen_until: fmtDate(c.frozenUntil) })) },
       pending_refunds: { count: refundCount, items: refunds.map((r) => ({ id: r.id, contract_code: r.contract?.code ?? '', amount: r.amount })) },
     },
   });

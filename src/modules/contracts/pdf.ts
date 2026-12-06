@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
+import { PDFDocument, rgb, type PDFFont, type PDFImage } from 'pdf-lib';
 import type { Branch, Contract, Member, Package } from '@prisma/client';
 import { fmtDate, todayVN } from '../../lib/dates';
 import { getTemplate, type TemplateKey } from '../printing/routes';
 import { isDepositContract } from './service';
+import { htmlToRows, isHtml } from './htmlRows';
 
 const FONT_DIR = path.resolve(process.cwd(), 'assets', 'fonts');
 const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'];
@@ -46,6 +47,7 @@ export function contractValues(c: PdfContract): Record<string, string> {
 export const templateKeyFor = (c: PdfContract): TemplateKey => (isDepositContract(c) ? 'contract_deposit' : PT_CATEGORIES.includes(c.package.category) ? 'contract_pt' : 'contract_member');
 
 const fill = (text: string, v: Record<string, string>) => text.replace(/\{\{(\w+)\}\}/g, (m, k: string) => v[k] ?? m);
+const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string);
 
 function wrap(text: string, font: PDFFont, size: number, max: number): string[] {
   const out: string[] = [];
@@ -88,15 +90,66 @@ export async function contractPdf(c: PdfContract): Promise<Buffer> {
     }
   };
 
-  const title = fill(tpl.title, v);
-  const tw = bold.widthOfTextAtSize(title, 16);
-  page.drawText(title, { x: (W - tw) / 2, y: y - 16, size: 16, font: bold, color: rgb(0.07, 0.07, 0.07) });
-  y -= 44;
+  if (isHtml(tpl.body)) {
+    const safe = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, esc(x)]));
+    for (const row of htmlToRows(fill(tpl.body, safe))) {
+      const colW = (W - 2 * M) / row.length;
+      const laid = await Promise.all(
+        row.map(async (items) => {
+          const parts: { lines?: string[]; bold?: boolean; center?: boolean; img?: { img: PDFImage; w: number; h: number } }[] = [];
+          for (const it of items) {
+            if (it.kind === 'text') parts.push({ lines: wrap(it.text, it.bold ? bold : font, size, colW - 8), bold: it.bold, center: it.center });
+            else {
+              const m = /^data:image\/(png|jpe?g);base64,(.+)$/s.exec(it.src);
+              if (!m) continue;
+              try {
+                const bytes = Buffer.from(m[2], 'base64');
+                const img = m[1] === 'png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+                const k = Math.min(colW / img.width, 110 / img.height, 1);
+                parts.push({ img: { img, w: img.width * k, h: img.height * k } });
+              } catch {
+                continue;
+              }
+            }
+          }
+          return parts;
+        }),
+      );
+      const heights = laid.map((parts) => parts.reduce((h, pt) => h + (pt.img ? pt.img.h + 4 : (pt.lines?.length ?? 0) * lead), 0));
+      const rowH = Math.max(...heights, 0);
+      if (!rowH) continue;
+      need(Math.min(rowH, 200));
+      laid.forEach((parts, ci) => {
+        let cy = y;
+        for (const pt of parts) {
+          if (pt.img) {
+            page.drawImage(pt.img.img, { x: M + ci * colW + 4, y: cy - pt.img.h, width: pt.img.w, height: pt.img.h });
+            cy -= pt.img.h + 4;
+            continue;
+          }
+          for (const line of pt.lines ?? []) {
+            if (line) {
+              const f = pt.bold ? bold : font;
+              const x = pt.center ? M + ci * colW + (colW - f.widthOfTextAtSize(line, size)) / 2 : M + ci * colW + 4;
+              page.drawText(line, { x, y: cy - size, size, font: f, color: rgb(0.1, 0.1, 0.1) });
+            }
+            cy -= lead;
+          }
+        }
+      });
+      y -= rowH;
+    }
+  } else {
+    const title = fill(tpl.title, v);
+    const tw = bold.widthOfTextAtSize(title, 16);
+    page.drawText(title, { x: (W - tw) / 2, y: y - 16, size: 16, font: bold, color: rgb(0.07, 0.07, 0.07) });
+    y -= 44;
 
-  for (const line of wrap(fill(tpl.body, v), font, size, W - 2 * M)) {
-    need(lead);
-    if (line) page.drawText(line, { x: M, y: y - size, size, font, color: rgb(0.1, 0.1, 0.1) });
-    y -= lead;
+    for (const line of wrap(fill(tpl.body, v), font, size, W - 2 * M)) {
+      need(lead);
+      if (line) page.drawText(line, { x: M, y: y - size, size, font, color: rgb(0.1, 0.1, 0.1) });
+      y -= lead;
+    }
   }
 
   y -= 16;
