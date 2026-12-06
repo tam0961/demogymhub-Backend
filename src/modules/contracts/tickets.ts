@@ -10,7 +10,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { newRef } from '../payments/service';
 import { deliver } from '../pt/booking-mail';
 import { ticketPdf } from './ticketDoc';
-import { fillMail, getCustomerMail } from './customerMail';
+import { getEventMail, renderEventMail } from '../events/mail';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed, can, type Access } from '../rbac/service';
 import { nextMemberCode } from './codes';
@@ -522,9 +522,11 @@ const stripActive = (h: string) => h.replace(/<\s*(script|iframe|object|embed)[\
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const DOC_LABEL: Record<string, string> = { freeze: 'Phiếu bảo lưu', transfer: 'Phiếu chuyển nhượng', upgrade: 'Phiếu nâng cấp' };
-const mailVars = (type: string, code: string, name: string) => {
-  const label = DOC_LABEL[type] ?? 'Phiếu hợp đồng';
-  return { loai_phieu: label, loai_phieu_thuong: label.toLowerCase(), ma_hop_dong: code, ten_hoi_vien: name };
+const mailVars = (t: TicketRow) => {
+  const label = DOC_LABEL[t.type] ?? 'Phiếu hợp đồng';
+  const pl = (t.payload ?? {}) as { until?: string; to_member?: { name?: string } };
+  const until = pl.until ? pl.until.split('-').reverse().join('/') : '';
+  return { loai_phieu: label, loai_phieu_thuong: label.toLowerCase(), ma_hop_dong: t.contract.code, ten_hoi_vien: t.contract.member.name, bao_luu_den: until, nguoi_nhan: pl.to_member?.name ?? '' };
 };
 
 async function mailTicket(t: TicketRow, subject: string, html: string, pdf: Buffer | null) {
@@ -563,13 +565,12 @@ ticketsRouter.post('/:id/sign', authorize('contracts.create'), async (req, res) 
   await audit(userId, 'contract.ticket_signed', { ticket_id: t.id, type: t.type }, req.ip, t.contractId);
   let to: string | null = null;
   try {
-    const cfg = await getCustomerMail();
-    if (cfg.auto_send) {
+    const mailKey = ({ freeze: 'ticket_freeze', transfer: 'ticket_transfer', upgrade: 'ticket_upgrade' } as const)[t.type as 'freeze' | 'transfer' | 'upgrade'];
+    const cfg = mailKey ? await getEventMail(mailKey) : null;
+    if (cfg?.enabled) {
       const fresh = await scopedTicket(req, t.id);
-      const v = mailVars(t.type, t.contract.code, t.contract.member.name);
-      const paras = [...fillMail(cfg.intro, v).split(/\n\s*\n/), ...(cfg.footer ? [fillMail(cfg.footer, v)] : [])];
-      const html = paras.map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
-      to = await mailTicket(fresh, fillMail(cfg.subject, v), html, pdf);
+      const m = renderEventMail(cfg, mailVars(fresh));
+      to = await mailTicket(fresh, m.subject, m.html, pdf);
     }
   } catch (e) {
     logger.warn({ err: (e as Error).message }, 'signed ticket mail error');

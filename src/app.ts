@@ -35,7 +35,7 @@ import { zaloOauthRouter, zaloRouter } from './modules/zalo/routes';
 import { mkPublicRouter } from './modules/marketing/auto-routes';
 import { marketingRouter, sheetsRouter } from './modules/marketing/routes';
 import { printRouter } from './modules/printing/routes';
-import { customerMailRouter } from './modules/contracts/customerMail';
+import { eventMailRouter } from './modules/events/mail';
 import { attendancePublicRouter, attendanceRouter } from './modules/attendance/routes';
 import { payrollRouter } from './modules/payroll/routes';
 import { staffRouter } from './modules/staff/routes';
@@ -144,7 +144,7 @@ export function createApp() {
   app.use('/api/marketing', marketingRouter);
   app.use('/api/settings/sheets', sheetsRouter);
   app.use('/api/settings/print-templates', printRouter);
-  app.use('/api/settings/customer-mail', customerMailRouter);
+  app.use('/api/settings/event-mail', eventMailRouter);
   app.use('/api/attendance', attendanceRouter);
   app.use('/api/payroll', payrollRouter);
   app.use('/api/staff', staffRouter);

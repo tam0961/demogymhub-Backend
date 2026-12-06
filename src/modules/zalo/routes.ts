@@ -114,8 +114,9 @@ zaloRouter.put('/config', async (req, res) => {
 zaloRouter.post('/test', async (req, res) => {
   const b = z.object({ event: z.enum(ZNS_EVENTS), phone: z.string().trim().max(20).optional() }).parse(req.body);
   const cfg = await getZns();
-  const phone = b.phone || cfg.testPhone;
-  if (!phone) throw badRequest('PHONE_REQUIRED', 'Enter a test phone number');
+  const own = await prisma.staffProfile.findUnique({ where: { userId: req.auth!.userId }, select: { phone: true } });
+  const phone = b.phone || own?.phone || cfg.testPhone;
+  if (!phone) throw badRequest('PHONE_REQUIRED', 'Tài khoản của bạn chưa có số điện thoại trong hồ sơ nhân sự để nhận tin gửi thử');
   const r = await sendZns({ event: b.event, dedupeKey: `test:${b.event}`, phone, vars: SAMPLE_VARS, force: true });
   res.json({ data: r });
 });

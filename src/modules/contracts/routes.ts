@@ -11,6 +11,7 @@ import { branchAllowed, can } from '../rbac/service';
 import { contractPdf } from './pdf';
 import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirror, saveDriveCfg, storeAndMailSigned, storeInBackground, validFolderId, validScriptUrl } from './files';
 import { notifyContract } from '../zalo/service';
+import { mailContractActivated } from '../events/mail';
 import { queueValidityJobs } from '../attendance/face-queue';
 import { nextContractCode } from './codes';
 import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, needsPtInCharge, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
@@ -555,6 +556,7 @@ contractsRouter.post('/:id/activate', authorize('contracts.activate'), async (re
   await audit(userId, 'contract.activated', { contract_id: cur.id, code: cur.code, allow_debt: b.allow_debt }, req.ip, cur.id);
   res.json({ data: contractToApi(c) });
   void notifyContract(cur.id);
+  void mailContractActivated(cur.id);
   void queueValidityJobs(cur.memberId, userId, req.ip);
 });
 

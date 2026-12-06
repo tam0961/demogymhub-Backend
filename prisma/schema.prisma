@@ -954,3 +954,16 @@ model PushSubscription {
   @@index([userId])
   @@map("push_subscriptions")
 }
+
+model EventMailLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  event     String
+  dedupeKey String   @unique @map("dedupe_key")
+  toEmail   String   @map("to_email")
+  status    String
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@map("event_mail_logs")
+}
