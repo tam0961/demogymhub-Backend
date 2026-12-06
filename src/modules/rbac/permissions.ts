@@ -145,6 +145,8 @@ export const ROLES: RoleDef[] = [
       'shifts.open',
       'shifts.close',
       'devices.manage',
+      'system.manage_settings',
+      'system.view_audit_log',
       'day_tickets.create',
       'day_tickets.read',
       'inbody.read',
@@ -192,6 +194,4 @@ export const RECEPTIONIST_TOGGLES = [
   'packages.update',
   'reports.view',
   'reports.view_revenue',
-  'system.manage_settings',
-  'system.view_audit_log',
 ];

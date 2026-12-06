@@ -151,6 +151,14 @@ export async function getZnsTemplateParams(id: string): Promise<ZnsTemplateParam
   return (j.data?.listParams ?? []).map((p) => ({ name: p.name, required: p.require !== false, type: p.type ?? '' }));
 }
 
+export async function getZnsTemplatePreview(id: string): Promise<string | null> {
+  const cfg = await getZns();
+  if (!cfg.accessToken) throw new Error('NOT_LINKED');
+  const j = await zaloGet<{ data?: { previewUrl?: string } }>(cfg, `https://business.openapi.zalo.me/template/info/v2?template_id=${encodeURIComponent(id)}`);
+  if (j.error !== 0) throw new Error(`${j.error ?? ''} ${j.message ?? 'Zalo error'}`.trim());
+  return j.data?.previewUrl ?? null;
+}
+
 export interface SendArgs {
   event: ZnsEvent;
   dedupeKey: string;
@@ -215,6 +223,16 @@ export const SAMPLE_VARS: Record<string, string> = {
   session_no: '3',
   gym_name: 'TH Gym',
 };
+
+export async function sendZnsToMember(event: ZnsEvent, memberId: string): Promise<{ status: 'sent' | 'failed' | 'skipped'; error?: string }> {
+  const m = await prisma.member.findUnique({ where: { id: memberId } });
+  if (!m) return { status: 'skipped', error: 'member not found' };
+  const c = await prisma.contract.findFirst({ where: { memberId, status: 'active' }, orderBy: { endDate: 'desc' }, include: { package: true } });
+  const left = c?.endDate ? Math.max(0, Math.round((c.endDate.getTime() - dateOnly(todayVN()).getTime()) / 86400000)) : 0;
+  const vars: Record<string, string> = { customer_name: m.name, customer_tel: m.phone, member_code: m.code, gym_name: 'TH Gym' };
+  if (c) Object.assign(vars, { contract_code: c.code, package_name: c.packageName ?? c.package.name, start_date: fmtVN(c.startDate), end_date: fmtVN(c.endDate), total_amount: fmtMoney(c.totalAmount), paid_amount: fmtMoney(c.paidAmount), amount_due: fmtMoney(Math.max(0, c.totalAmount - c.paidAmount)), due_date: fmtVN(c.paymentDueDate), days_left: String(left), sessions_left: String(c.sessionsLeft ?? 0) });
+  return sendZns({ event, dedupeKey: `manual:${event}:${memberId}`, memberId, phone: m.phone, vars, force: true });
+}
 
 export async function notifyContract(contractId: string) {
   try {

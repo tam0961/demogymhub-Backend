@@ -12,7 +12,7 @@ import { previousMonthVN } from '../monthlyreport/data';
 import { createReportPdf, publishReport } from '../monthlyreport/service';
 import { branchAllowed } from '../rbac/service';
 import { finishOauth, startOauth, unlinkZalo } from './oauth';
-import { getZnsTemplateParams, getZns, listZnsTemplates, publicZns, saveZns, sendZns, sendExpiryReminders, sendPaymentReminders, SAMPLE_VARS, ZNS_EVENTS } from './service';
+import { getZnsTemplateParams, getZnsTemplatePreview, sendZnsToMember, getZns, listZnsTemplates, publicZns, saveZns, sendZns, sendExpiryReminders, sendPaymentReminders, SAMPLE_VARS, ZNS_EVENTS } from './service';
 
 export const zaloRouter = Router();
 export const zaloOauthRouter = Router();
@@ -84,6 +84,22 @@ zaloRouter.get('/templates/:id', async (req, res) => {
   }
 });
 
+zaloRouter.get('/templates/:id/preview', async (req, res) => {
+  const id = z.string().regex(/^w{1,40}$/).parse(req.params.id);
+  try {
+    res.json({ data: { url: await getZnsTemplatePreview(id) } });
+  } catch (e) {
+    zaloFail(e);
+  }
+});
+
+zaloRouter.post('/send', async (req, res) => {
+  const b = z.object({ event: z.enum(ZNS_EVENTS), member_id: z.string().uuid() }).parse(req.body);
+  const r = await sendZnsToMember(b.event, b.member_id);
+  await audit(req.auth!.userId, 'zns.manual_send', { event: b.event, member_id: b.member_id, status: r.status }, req.ip);
+  res.json({ data: r });
+});
+
 zaloRouter.post('/oauth/unlink', async (req, res) => {
   await unlinkZalo();
   await audit(req.auth!.userId, 'zns.unlinked', {}, req.ip);
@@ -129,8 +145,10 @@ zaloRouter.post('/run-reminders', async (_req, res) => {
 
 zaloRouter.get('/logs', async (_req, res) => {
   const rows = await prisma.znsLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  const ids = [...new Set(rows.map((r) => r.memberId).filter((x): x is string => !!x))];
+  const names = new Map((await prisma.member.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((m) => [m.id, m.name]));
   res.json({
-    data: rows.map((r) => ({ id: r.id, event: r.event, phone: r.phone, status: r.status, error: r.error, created_at: r.createdAt.toISOString() })),
+    data: rows.map((r) => ({ id: r.id, event: r.event, member_name: r.memberId ? (names.get(r.memberId) ?? '') : '', phone: r.phone, status: r.status, error: r.error, created_at: r.createdAt.toISOString() })),
   });
 });
 

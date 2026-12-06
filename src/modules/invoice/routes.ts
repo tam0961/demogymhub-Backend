@@ -14,7 +14,7 @@ invoiceRouter.use(authenticate);
 const uuid = z.string().uuid();
 const short = (n: number) => z.string().trim().max(n);
 
-invoiceRouter.get('/config', authorize('system.manage_settings'), async (_req, res) => {
+invoiceRouter.get('/config', authorize('roles.read'), async (_req, res) => {
   res.json({ data: { cfg: await getInvoiceCfg(), has_pass: !!(await getInvoicePass()), vat_rates: VAT_RATES } });
 });
 
@@ -36,7 +36,7 @@ const cfgSchema = z.object({
   pass: z.string().max(200).optional(),
 });
 
-invoiceRouter.put('/config', authorize('system.manage_settings'), async (req, res) => {
+invoiceRouter.put('/config', authorize('roles.read'), async (req, res) => {
   const b = cfgSchema.parse(req.body);
   const { pass, ...cfg } = b;
   cfg.base = cfg.base.replace(/\/+$/, '');
