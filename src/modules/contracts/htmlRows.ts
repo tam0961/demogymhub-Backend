@@ -21,7 +21,7 @@ function cellItems(html: string): Item[] {
     }
     const text = decode(piece.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
     if (!text) {
-      out.push({ kind: 'text', text: '', bold: false, center: false });
+      if (/<p[\s>]/i.test(piece)) out.push({ kind: 'text', text: '', bold: false, center: false });
       continue;
     }
     out.push({
@@ -39,7 +39,7 @@ export function htmlToRows(html: string): Row[] {
   const re = /<tr[\s>][\s\S]*?<\/tr>/gi;
   let last = 0;
   const loose = (seg: string) => {
-    for (const it of cellItems(seg)) if (it.kind === 'img' || it.text) rows.push([[it]]);
+    for (const it of cellItems(seg)) rows.push([[it]]);
   };
   for (let m = re.exec(html); m; m = re.exec(html)) {
     loose(html.slice(last, m.index));
