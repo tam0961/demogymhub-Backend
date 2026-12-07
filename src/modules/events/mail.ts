@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
+import { config } from '../../config';
 import { audit } from '../../lib/audit';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
@@ -17,7 +18,7 @@ const LEGACY_KEY = 'customer_mail';
 
 export const MAIL_DEFAULTS: Record<MailEvent, EventMailCfg> = {
   new_contract: {
-    enabled: false,
+    enabled: true,
     subject: 'Hợp đồng {{ma_hop_dong}} - TH Gym',
     intro: 'Chào {{ten_hoi_vien}},\n\nTH Gym gửi bạn hợp đồng {{ma_hop_dong}} ({{goi_tap}}), hiệu lực từ {{ngay_bat_dau}} đến {{ngay_het_han}}.',
     footer: 'Cảm ơn bạn đã tin tưởng TH Gym.',
@@ -81,7 +82,7 @@ export function renderEventMail(cfg: EventMailCfg, vars: Record<string, string>)
   return { subject: fillMail(cfg.subject, vars), html: `<div style="font-family:Arial,sans-serif">${html}</div>` };
 }
 
-export async function sendEventMail(a: { event: MailEvent; dedupeKey: string; to: string | null | undefined; vars: Record<string, string>; files?: MailFile[] }) {
+export async function sendEventMail(a: { event: MailEvent; dedupeKey: string; to: string | null | undefined; vars: Record<string, string>; files?: MailFile[]; cc?: string }) {
   const cfg = await getEventMail(a.event);
   const to = a.to?.trim();
   if (!cfg.enabled || !to) return { status: 'skipped' as const };
@@ -93,7 +94,7 @@ export async function sendEventMail(a: { event: MailEvent; dedupeKey: string; to
   }
   const m = renderEventMail(cfg, a.vars);
   try {
-    await deliver(to, m.subject, m.html, undefined, a.files);
+    await deliver(to, m.subject, m.html, a.cc, a.files);
     await prisma.eventMailLog.update({ where: { id }, data: { status: 'sent' } });
     return { status: 'sent' as const };
   } catch (e) {
@@ -116,7 +117,7 @@ const baseVars = (c: Prisma.ContractGetPayload<{ include: typeof CONTRACT_INCLUD
 export async function mailContractActivated(contractId: string) {
   try {
     const c = await prisma.contract.findUnique({ where: { id: contractId }, include: CONTRACT_INCLUDE });
-    if (!c || c.status !== 'active') return;
+    if (!c || c.status !== 'active' || c.bundleOfId) return;
     const cfg = await getEventMail('new_contract');
     if (!cfg.enabled || !c.member.email?.trim()) return;
     let files: MailFile[] | undefined;
@@ -129,6 +130,13 @@ export async function mailContractActivated(contractId: string) {
   } catch (e) {
     logger.error({ err: e }, 'mailContractActivated failed');
   }
+}
+
+export async function mailSignedContract(headId: string, files: MailFile[]) {
+  const c = await prisma.contract.findUnique({ where: { id: headId }, include: CONTRACT_INCLUDE });
+  if (!c?.member.email?.trim() || !files.length) return;
+  const cfg = await getEventMail('new_contract');
+  await sendEventMail({ event: 'new_contract', dedupeKey: `new_contract:${c.id}`, to: c.member.email, vars: baseVars(c), files: cfg.attach ? files : undefined, cc: config.BOOKING_ADMIN_EMAIL || undefined });
 }
 
 export const eventMailRouter = Router();

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { addDays, dateOnly, todayVN } from '../src/lib/dates';
 import { bookingOutbox } from '../src/modules/pt/booking-mail';
-import { mailContractActivated } from '../src/modules/events/mail';
+import { mailContractActivated, mailSignedContract } from '../src/modules/events/mail';
 import { app, makeUser, tokenFor } from './helpers';
 
 const sfx = Date.now().toString(36);
@@ -42,7 +42,7 @@ describe('event mail settings', () => {
     expect(r.status).toBe(200);
     expect(Object.keys(r.body.data).sort()).toEqual(['new_contract', 'ticket_freeze', 'ticket_transfer', 'ticket_upgrade']);
     expect(r.body.data.ticket_freeze.enabled).toBe(true);
-    expect(r.body.data.new_contract.enabled).toBe(false);
+    expect(r.body.data.new_contract.enabled).toBe(true);
     const deny = await request(app).put('/api/settings/event-mail/new_contract').set({ Authorization: `Bearer ${rec}` }).send(cfg());
     expect(deny.status).toBe(403);
     const ok = await request(app).put('/api/settings/event-mail/new_contract').set(hOwn()).send(cfg({ subject: 'Moi {{ma_hop_dong}}' }));
@@ -67,6 +67,20 @@ describe('event mail sending', () => {
     const sent = bookingOutbox.filter((m) => m.to === 'khach@example.test');
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toBe(`HD ${c.code}`);
+    expect(sent[0].html).toContain('Chao Khach Mail');
+  });
+
+  it('mails the signed contract with the configured template, once, and activation does not repeat it', async () => {
+    await request(app).put('/api/settings/event-mail/new_contract').set(hOwn()).send(cfg({ subject: 'Da ky {{ma_hop_dong}}', attach: true }));
+    const c = await mkContract('ky@example.test', 30);
+    bookingOutbox.length = 0;
+    const files = [{ filename: `${c.code}.pdf`, content: 'JVBERg==' }];
+    await mailSignedContract(c.id, files);
+    await mailSignedContract(c.id, files);
+    await mailContractActivated(c.id);
+    const sent = bookingOutbox.filter((m) => m.to === 'ky@example.test');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe(`Da ky ${c.code}`);
     expect(sent[0].html).toContain('Chao Khach Mail');
   });
 

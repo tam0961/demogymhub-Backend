@@ -3,7 +3,8 @@ import type { Prisma } from '@prisma/client';
 import { config } from '../../config';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
-import { deliver, type MailFile } from '../pt/booking-mail';
+import { type MailFile } from '../pt/booking-mail';
+import { mailSignedContract } from '../events/mail';
 import { contractPdf } from './pdf';
 
 const KEY = 'contract_drive';
@@ -89,7 +90,6 @@ export const storeInBackground = (ids: string[]) => {
   for (const id of ids) void storeContractFile(id).catch((e) => logger.error({ err: e, contractId: id }, 'contract pdf store failed'));
 };
 
-const escHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Stores the signed contracts, then emails the PDF(s) to the member when an address is on file. */
 export async function storeAndMailSigned(ids: string[]) {
@@ -104,15 +104,7 @@ export async function storeAndMailSigned(ids: string[]) {
     }
   }
   try {
-    const head = await prisma.contract.findUnique({ where: { id: ids[0] }, select: { code: true, packageName: true, member: { select: { name: true, email: true } } } });
-    if (!head?.member.email || !files.length) return;
-    await deliver(
-      head.member.email,
-      `Hợp đồng ${head.code} - TH Gym`,
-      `<p>Chào ${escHtml(head.member.name)},</p><p>Cảm ơn bạn đã đăng ký${head.packageName ? ` gói <b>${escHtml(head.packageName)}</b>` : ''} tại TH Gym. Hợp đồng đã ký được đính kèm trong email này.</p><p>Hẹn gặp bạn tại TH Gym</p>`,
-      config.BOOKING_ADMIN_EMAIL || undefined,
-      files,
-    );
+    await mailSignedContract(ids[0], files);
   } catch (e) {
     logger.warn({ err: (e as Error).message }, 'signed contract mail error');
   }

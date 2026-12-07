@@ -4,10 +4,10 @@ import { audit } from '../../lib/audit';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { saveTemplateToDrive } from './drive';
-import { CONTRACT_MEMBER_HTML, CONTRACT_PT_GROUP_HTML, CONTRACT_PT_HTML, FREEZE_FORM_HTML, TRANSFER_FORM_HTML } from './contract-defaults';
+import { CONTRACT_MEMBER_HTML, CONTRACT_PT_GROUP_HTML, CONTRACT_PT_HTML, FREEZE_FORM_HTML, TRANSFER_FORM_HTML, UPGRADE_FORM_HTML } from './contract-defaults';
 
 const KEY = 'print_templates';
-export const TEMPLATE_KEYS = ['contract_member', 'contract_pt', 'contract_pt_group', 'contract_deposit', 'freeze_form', 'transfer_form', 'receipt'] as const;
+export const TEMPLATE_KEYS = ['contract_member', 'contract_pt', 'contract_pt_group', 'contract_deposit', 'freeze_form', 'transfer_form', 'upgrade_form', 'receipt'] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
 type Tpl = { title: string; body: string };
 
@@ -40,6 +40,7 @@ Còn thiếu sau phiếu này: {{con_thieu}}
 Nhân viên thu: {{nhan_vien_thu}}\n\nNgười nộp tiền ký tên`,
   },
   transfer_form: { title: 'PHIẾU CHUYỂN NHƯỢNG HỢP ĐỒNG', body: TRANSFER_FORM_HTML },
+  upgrade_form: { title: 'PHIẾU NÂNG CẤP GÓI TẬP', body: UPGRADE_FORM_HTML },
 };
 
 const tplSchema = z.object({ title: z.string().trim().min(1).max(200), body: z.string().max(1400000) });

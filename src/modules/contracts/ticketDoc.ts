@@ -21,6 +21,7 @@ const UPGRADE_TPL = {
 export async function ticketTemplate(type: string) {
   if (type === 'freeze') return getTemplate('freeze_form');
   if (type === 'transfer') return getTemplate('transfer_form');
+  if (type === 'upgrade') return getTemplate('upgrade_form');
   return UPGRADE_TPL;
 }
 
@@ -40,7 +41,7 @@ export async function ticketValues(t: ContractTicket, c: Full): Promise<Record<s
     const f = p.applied?.from;
     return { ...base, ten_hoi_vien: f?.name ?? base.ten_hoi_vien, ma_hoi_vien: f?.code ?? base.ma_hoi_vien, sdt: f?.phone ?? base.sdt, nguoi_nhan: p.to_member?.name ?? c.member.name, sdt_nguoi_nhan: p.to_member?.phone ?? c.member.phone, phi_chuyen_nhuong: vnd(t.fee), ly_do: reason };
   }
-  return { ...base, phi_nang_cap: vnd(Math.max(0, t.fee)), ly_do: reason };
+  return { ...base, phi_nang_cap: vnd(Math.max(0, t.fee)), ngay_nang_cap: dmy(t.createdAt), ly_do: reason };
 }
 
 export async function ticketPdf(t: ContractTicket, c: Full, signature: string, signedAt: Date): Promise<Buffer> {
