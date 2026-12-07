@@ -7,7 +7,7 @@ import { addDays, dateOnly, todayVN } from '../../lib/dates';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
-import { newRef } from '../payments/service';
+import { nextPaymentRef } from '../payments/service';
 import { deliver } from '../pt/booking-mail';
 import { ticketPdf } from './ticketDoc';
 import { getEventMail, renderEventMail } from '../events/mail';
@@ -301,7 +301,7 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
         method,
         amount,
         status: !collected || method === 'cash' ? 'confirmed' : 'pending',
-        ref: newRef(),
+        ref: await nextPaymentRef(tx, c.id, amount),
         shiftId,
         note: `Ticket ${type}`,
         createdBy: actor.id,

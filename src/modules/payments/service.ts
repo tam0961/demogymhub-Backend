@@ -3,10 +3,42 @@ import type { Payment } from '@prisma/client';
 import { audit } from '../../lib/audit';
 import { conflict } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
-import { addEvent, lockContract, recalcPaid } from '../contracts/service';
+import { addEvent, lockContract, recalcPaid, type Tx } from '../contracts/service';
+import { todayVN } from '../../lib/dates';
 import { activateContract } from '../contracts/activate';
 
 export const newRef = () => `GH${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+
+/** Receipt code: PT + yy + mm + 4-digit running number per month; later installments of the same contract keep the base and add -2, -3; a first partial payment gets -1. */
+export async function nextPaymentRef(tx: Tx, contractId: string | null, amount: number): Promise<string> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('payment-ref'))`;
+  let installment: number | null = null;
+  let base: string | null = null;
+  if (contractId) {
+    const [c, existing] = await Promise.all([
+      tx.contract.findUnique({ where: { id: contractId }, select: { totalAmount: true, paidAmount: true } }),
+      tx.payment.findMany({ where: { contractId }, select: { ref: true } }),
+    ]);
+    const coded = existing.map((p) => /^(PT\d{8})(?:-(\d+))?$/.exec(p.ref)).filter((m): m is RegExpExecArray => !!m);
+    if (coded.length) {
+      base = coded[0][1];
+      installment = Math.max(...coded.map((m) => Number(m[2] ?? 0))) + 1;
+    } else if (existing.length) {
+      installment = existing.length + 1;
+    } else if (c && amount < c.totalAmount - c.paidAmount) {
+      installment = 1;
+    }
+  }
+  if (!base) {
+    const t = todayVN();
+    const prefix = `PT${t.slice(2, 4)}${t.slice(5, 7)}`;
+    const r = await tx.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT COALESCE(MAX(SUBSTRING(ref FROM 7 FOR 4)::int), 0) AS n FROM payments WHERE ref ~ '^${prefix}[0-9]{4}(-[0-9]+)?$'`,
+    );
+    base = `${prefix}${String(Number(r[0].n) + 1).padStart(4, '0')}`;
+  }
+  return installment ? `${base}-${installment}` : base;
+}
 
 export async function confirmPayment(paymentId: string, byUser: string | null, source: 'manual' | 'webhook', ip?: string) {
   const first = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });

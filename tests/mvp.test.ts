@@ -361,7 +361,7 @@ describe('MVP journey', () => {
 
     const qrPay = await request(app).post('/api/payments').set(h('receptionist')).send({ contract_id: c.id, method: 'vietqr', amount: 300000 });
     expect(qrPay.body.data.status).toBe('pending');
-    expect(qrPay.body.data.ref).toMatch(/^GH[0-9A-F]{10}$/);
+    expect(qrPay.body.data.ref).toMatch(/^PT\d{8}(-\d+)?$/);
     const qr = await request(app).get(`/api/payments/${qrPay.body.data.id}/qr`).set(h('receptionist'));
     expect(qr.status).toBe(200);
     expect(qr.body.data).toMatchObject({ transfer_content: qrPay.body.data.ref, amount: 300000 });

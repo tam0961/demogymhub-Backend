@@ -11,7 +11,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { addEvent, lockContract, paymentToApi, recalcPaid } from '../contracts/service';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
-import { confirmPayment, newRef } from './service';
+import { confirmPayment, nextPaymentRef } from './service';
 
 export const paymentsRouter = Router();
 
@@ -163,7 +163,7 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
           method: b.method,
           amount: b.amount,
           status: cash ? 'confirmed' : 'pending',
-          ref: b.ref ?? newRef(),
+          ref: b.ref ?? (await nextPaymentRef(tx, c.id, b.amount)),
           shiftId: shift && shift.branchId === c.branchId ? shift.id : null,
           note: b.note ?? null,
           createdBy: collectorId,
@@ -192,7 +192,7 @@ paymentsRouter.post('/', authorize('payments.create'), async (req, res) => {
 
 paymentsRouter.get('/', authorize('payments.read'), async (req, res) => {
   const q = listSchema.parse(req.query);
-  const where: Prisma.PaymentWhereInput = { ...branchFilter(req, q.branch_id) };
+  const where: Prisma.PaymentWhereInput = { ...branchFilter(req, q.branch_id), kind: { not: 'retail' } };
   if (q.contract_id) where.contractId = q.contract_id;
   if (q.shift_id) where.shiftId = q.shift_id;
   if (q.status) where.status = q.status;
