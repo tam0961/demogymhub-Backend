@@ -10,6 +10,7 @@ import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
 import { branchFilter, writeBranch } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
+import { makeMatcher } from '../../lib/search';
 
 export const leadsRouter = Router();
 leadsRouter.use(authenticate);
@@ -98,7 +99,11 @@ leadsRouter.get('/', authorize('leads.read'), async (req, res) => {
   const q = listSchema.parse(req.query);
   const where: Prisma.LeadWhereInput = { ...branchFilter(req, q.branch_id) };
   if (q.status) where.status = q.status;
-  if (q.q) where.OR = [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }, { email: { contains: q.q, mode: 'insensitive' } }];
+  if (q.q) {
+    const m = makeMatcher(q.q);
+    const cand = await prisma.lead.findMany({ where, select: { id: true, name: true, phone: true, email: true } });
+    where.id = { in: cand.filter((l) => m([l.name, l.email], [l.phone])).map((l) => l.id) };
+  }
   const [total, rows] = await Promise.all([
     prisma.lead.count({ where }),
     prisma.lead.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.limit, take: q.limit }),

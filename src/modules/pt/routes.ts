@@ -251,7 +251,7 @@ ptRouter.post('/sessions/:id/assign', async (req, res) => {
   res.json({ data: toApi(updated.first), ...(updated.second && { partner: toApi(updated.second) }) });
 });
 
-const completeSchema = z.object({ signature: z.string().startsWith('data:image/png;base64,').max(400000).nullish() }).default({});
+const completeSchema = z.object({ signature: z.string().startsWith('data:image/png;base64,').max(400000) });
 
 ptRouter.post('/sessions/:id/complete', authorize('pt_sessions.complete'), async (req, res) => {
   const s = await loadSession(req);
@@ -263,7 +263,7 @@ ptRouter.post('/sessions/:id/complete', authorize('pt_sessions.complete'), async
   if (s.contractId && !elig.eligible) throw conflict('NOT_ELIGIBLE', 'Member package or PT package is no longer usable');
   const done = await prisma.$transaction(async (tx) => {
     if (s.contractId) await lockContract(tx, s.contractId);
-    const flip = await tx.ptSession.updateMany({ where: { id: s.id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date(), ...(cb.signature ? { customerSignature: cb.signature, customerSignedAt: new Date() } : {}) } });
+    const flip = await tx.ptSession.updateMany({ where: { id: s.id, status: 'scheduled' }, data: { status: 'completed', completedAt: new Date(), customerSignature: cb.signature, customerSignedAt: new Date() } });
     if (flip.count === 0) throw conflict('NOT_SCHEDULED', 'Session is not in scheduled state');
     if (s.contractId) {
       const c = await tx.contract.findUniqueOrThrow({ where: { id: s.contractId } });

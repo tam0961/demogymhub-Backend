@@ -8,6 +8,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { branchFilter, writeBranch } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
 import { isPtCategory } from '../contracts/service';
+import { makeMatcher } from '../../lib/search';
 
 export const packagesRouter = Router();
 packagesRouter.use(authenticate);
@@ -125,7 +126,11 @@ packagesRouter.get('/', authorize('packages.read'), async (req, res) => {
   if (q.type) where.type = q.type;
   if (q.category) where.category = q.category;
   if (q.active) where.active = q.active === 'true';
-  if (q.q) where.name = { contains: q.q, mode: 'insensitive' };
+  if (q.q) {
+    const m = makeMatcher(q.q);
+    const cand = await prisma.package.findMany({ where, select: { id: true, name: true } });
+    where.id = { in: cand.filter((p) => m([p.name])).map((p) => p.id) };
+  }
   const [total, rows] = await Promise.all([
     prisma.package.count({ where }),
     prisma.package.findMany({ where, include, orderBy: [{ branchId: 'asc' }, { category: 'asc' }, { price: 'asc' }], skip: (q.page - 1) * q.limit, take: q.limit }),

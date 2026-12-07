@@ -9,6 +9,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { memberContractSummaries, ptEligibility, type CurrentContract, type PtContract } from '../contracts/service';
 import { branchFilter, writeBranch } from '../rbac/scope';
 import { branchAllowed } from '../rbac/service';
+import { makeMatcher } from '../../lib/search';
 import { queueFaceJobs } from '../attendance/face-queue';
 
 export const membersRouter = Router();
@@ -102,19 +103,18 @@ async function assertUnique(phoneVal?: string, code?: string, exceptId?: string,
   }
 }
 
+async function matchMemberIds(base: Prisma.MemberWhereInput, raw: string): Promise<string[]> {
+  const m = makeMatcher(raw);
+  const rows = await prisma.member.findMany({ where: base, select: { id: true, name: true, code: true, email: true, phone: true } });
+  return rows.filter((r) => m([r.name, r.code, r.email], [r.phone])).map((r) => r.id);
+}
+
 membersRouter.get('/', authorize('members.read'), async (req, res) => {
   const q = listSchema.parse(req.query);
   const where: Prisma.MemberWhereInput = { ...branchFilter(req, q.branch_id) };
   if (q.status) where.status = q.status;
   if (q.pt_user_id) where.contracts = { some: { ptUserId: q.pt_user_id, status: { in: ['signed', 'active', 'frozen'] } } };
-  if (q.q) {
-    where.OR = [
-      { name: { contains: q.q, mode: 'insensitive' } },
-      { phone: { contains: q.q } },
-      { code: { contains: q.q, mode: 'insensitive' } },
-      { email: { contains: q.q, mode: 'insensitive' } },
-    ];
-  }
+  if (q.q) where.id = { in: await matchMemberIds(where, q.q) };
   const [total, rows] = await Promise.all([
     prisma.member.count({ where }),
     prisma.member.findMany({ where, include: { branch: true }, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.limit, take: q.limit }),

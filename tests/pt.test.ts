@@ -14,6 +14,7 @@ let mkClass: () => Promise<string>;
 const u = () => `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`;
 const h = (t: string) => ({ Authorization: `Bearer ${t}`, 'X-Branch-Id': nb });
 const at = (hour: number) => `2030-01-15T${String(hour).padStart(2, '0')}:00:00+07:00`;
+const SIG = 'data:image/png;base64,iVBORw0KGgo=';
 
 beforeAll(async () => {
   nb = await branchId('nb');
@@ -57,14 +58,14 @@ describe('pt sessions', () => {
     const denied = await request(app).post(`/api/pt/sessions/${a.body.data.id}/cancel`).set(h(trainerTok));
     expect(denied.status).toBe(403);
 
-    const future = await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok));
+    const future = await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok)).send({ signature: SIG });
     expect(future.status).toBe(409);
     expect(future.body.error.code).toBe('NOT_TODAY');
     const now = new Date();
     await prisma.ptSession.update({ where: { id: a.body.data.id }, data: { startAt: now, endAt: new Date(now.getTime() + 3600000) } });
-    const done = await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok));
+    const done = await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok)).send({ signature: SIG });
     expect(done.status).toBe(200);
-    expect((await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok))).status).toBe(409);
+    expect((await request(app).post(`/api/pt/sessions/${a.body.data.id}/complete`).set(h(trainerTok)).send({ signature: SIG })).status).toBe(409);
     expect((await prisma.contract.findUniqueOrThrow({ where: { id: contractId } })).sessionsLeft).toBe(1);
   });
 
@@ -95,7 +96,7 @@ describe('pt sessions', () => {
     const slot = await request(app).post('/api/pt/sessions').set(h(reception)).send({ trainer_id: trainerId, start_at: at(16), duration_min: 60 });
     expect(slot.status).toBe(201);
     expect(slot.body.data.member).toBeNull();
-    const early = await request(app).post(`/api/pt/sessions/${slot.body.data.id}/complete`).set(h(trainerTok));
+    const early = await request(app).post(`/api/pt/sessions/${slot.body.data.id}/complete`).set(h(trainerTok)).send({ signature: SIG });
     expect(early.status).toBe(409);
     const asg = await request(app).post(`/api/pt/sessions/${slot.body.data.id}/assign`).set(h(trainerTok)).send({ member_id: memberId, contract_id: contractId });
     expect(asg.status).toBe(200);
@@ -139,7 +140,7 @@ describe('group classes', () => {
     const reg = await request(app).post(`/api/pt/classes/${cls}/registrations`).set(h(reception)).send({ member_id: memberId });
     expect(reg.status).toBe(201);
     const before = await sessionsLeft();
-    expect((await request(app).post(`/api/pt/classes/${cls}/complete`).set(h(trainerTok))).status).toBe(409);
+    expect((await request(app).post(`/api/pt/classes/${cls}/complete`).set(h(trainerTok)).send({ signature: SIG })).status).toBe(409);
     await prisma.groupClass.update({ where: { id: cls }, data: { startAt: new Date() } });
     expect((await request(app).post(`/api/pt/classes/${cls}/complete`).set(h(trainerTok))).status).toBe(200);
     expect(await sessionsLeft()).toBe(before);

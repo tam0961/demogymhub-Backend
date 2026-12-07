@@ -11,6 +11,7 @@ import { branchFilter } from '../rbac/scope';
 import { createPtSession } from '../pt/routes';
 import { listPlans, prefillFor, savePlan, updatePlan } from '../mealplan/service';
 import { toApi as inbodyToApi } from '../inbody/routes';
+import { makeMatcher } from '../../lib/search';
 
 export const ptAppRouter = Router();
 
@@ -42,7 +43,11 @@ ptAppRouter.get('/contracts', async (req, res) => {
   const q = z.object({ status: z.string().optional(), q: z.string().optional() }).parse(req.query);
   const where: Prisma.ContractWhereInput = { ...branchFilter(req), ptUserId: me(req), package: { OR: [{ category: { in: [...PT_CATEGORIES] } }, { displayGroup: 'pt_group' }] } };
   if (q.status) where.status = q.status as Prisma.ContractWhereInput['status'];
-  if (q.q) where.member = { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { phone: { contains: q.q } }] };
+  if (q.q) {
+    const m = makeMatcher(q.q);
+    const cand = await prisma.contract.findMany({ where, select: { id: true, member: { select: { name: true, phone: true } } } });
+    where.id = { in: cand.filter((c) => m([c.member.name], [c.member.phone])).map((c) => c.id) };
+  }
   const rows = await prisma.contract.findMany({
     where,
     include: { member: { select: { id: true, code: true, name: true, phone: true, faceId: true, photo: { select: { updatedAt: true } } } }, package: { select: { name: true, category: true, displayGroup: true } } },

@@ -233,6 +233,68 @@ paymentsRouter.post('/:id/confirm', authorize('payments.confirm'), async (req, r
   res.json({ data: paymentToApi(r.payment) });
 });
 
+const updateSchema = z.object({
+  method: z.enum(['cash', 'transfer', 'vietqr', 'ewallet', 'card']).optional(),
+  amount: z.number().int().positive().optional(),
+  note: z.string().trim().max(500).nullish(),
+  collector_user_id: uuid.optional(),
+  date: z.string().regex(/^d{4}-d{2}-d{2}$/).optional(),
+});
+
+paymentsRouter.patch('/:id', authorize('payments.update'), async (req, res) => {
+  const p = await scopedPayment(req, uuid.parse(req.params.id));
+  const b = updateSchema.parse(req.body);
+  const userId = req.auth!.userId;
+  if (!['pending', 'confirmed'].includes(p.status)) throw conflict('INVALID_STATE', `Payment is ${p.status}`);
+  const contract = await prisma.contract.findUniqueOrThrow({ where: { id: p.contractId } });
+  if (b.collector_user_id && b.collector_user_id !== p.createdBy) {
+    const ok = await prisma.user.findFirst({
+      where: {
+        id: b.collector_user_id,
+        status: 'active',
+        OR: [{ staffProfile: null }, { staffProfile: { active: true } }],
+        userRoles: { some: { role: { key: { in: COLLECTOR_ROLES } }, OR: [{ branchId: contract.branchId }, { branchId: null }] } },
+      },
+      select: { id: true },
+    });
+    if (!ok) throw badRequest('INVALID_COLLECTOR', 'Collector must be an active staff member of the contract branch');
+  }
+  const updated = await prisma.$transaction(async (tx) => {
+    await lockContract(tx, p.contractId);
+    const cur = await tx.payment.findUniqueOrThrow({ where: { id: p.id } });
+    if (!['pending', 'confirmed'].includes(cur.status)) throw conflict('INVALID_STATE', `Payment is ${cur.status}`);
+    const c = await tx.contract.findUniqueOrThrow({ where: { id: p.contractId } });
+    const amount = b.amount ?? cur.amount;
+    const others = await tx.payment.aggregate({ where: { contractId: c.id, status: 'confirmed', id: { not: cur.id } }, _sum: { amount: true } });
+    if ((others._sum.amount ?? 0) + amount > c.totalAmount) throw badRequest('AMOUNT_EXCEEDS_DEBT', 'Amount exceeds remaining debt');
+    const stamp = (d: Date | null) => {
+      const base = d ?? cur.createdAt;
+      const time = new Date(base.getTime() + 7 * 3600 * 1000).toISOString().slice(11, 19);
+      return new Date(`${b.date}T${time}+07:00`);
+    };
+    const data: Prisma.PaymentUncheckedUpdateInput = {};
+    if (b.method) data.method = b.method;
+    if (b.amount !== undefined) data.amount = b.amount;
+    if (b.note !== undefined) data.note = b.note ?? null;
+    if (b.collector_user_id) data.createdBy = b.collector_user_id;
+    if (b.date) {
+      data.createdAt = stamp(cur.createdAt);
+      if (cur.confirmedAt) data.confirmedAt = stamp(cur.confirmedAt);
+    }
+    const u = await tx.payment.update({ where: { id: cur.id }, data });
+    const paid = await recalcPaid(tx, c.id);
+    await addEvent(tx, c.id, 'payment_edited', userId, null, {
+      payment_id: cur.id,
+      before: { method: cur.method, amount: cur.amount, note: cur.note, created_at: cur.createdAt },
+      after: { method: u.method, amount: u.amount, note: u.note, created_at: u.createdAt },
+      paid_amount: paid,
+    });
+    return u;
+  });
+  await audit(userId, 'payment.updated', { payment_id: p.id, contract_id: p.contractId, changes: b }, req.ip, p.id);
+  res.json({ data: paymentToApi(updated) });
+});
+
 paymentsRouter.delete('/:id', authorize('payments.delete'), async (req, res) => {
   const p = await scopedPayment(req, uuid.parse(req.params.id));
   const userId = req.auth!.userId;

@@ -8,6 +8,7 @@ import { hashPassword, randomToken } from '../../lib/crypto';
 import { prisma } from '../../lib/prisma';
 import { redis } from '../../lib/redis';
 import { authenticate, authorize } from '../../middlewares/auth';
+import { makeMatcher } from '../../lib/search';
 import { RECEPTIONIST_TOGGLES, ROLES } from '../rbac/permissions';
 import { assignRole, invalidateAccess } from '../rbac/service';
 
@@ -79,9 +80,13 @@ adminRouter.get('/permissions', authenticate, authorize('roles.read'), async (_r
 adminRouter.get('/users', authenticate, authorize('roles.read'), async (req, res) => {
   const q = z.object({ q: z.string().trim().max(100).optional(), scope: z.enum(['login']).optional(), ...page }).parse(req.query);
   const where: Prisma.UserWhereInput = {
-    ...(q.q ? { OR: [{ email: { contains: q.q, mode: 'insensitive' } }, { name: { contains: q.q, mode: 'insensitive' } }] } : {}),
     ...(q.scope === 'login' ? { userRoles: { some: { role: { key: { in: LOGIN_ROLES } } } } } : {}),
   };
+  if (q.q) {
+    const m = makeMatcher(q.q);
+    const cand = await prisma.user.findMany({ where, select: { id: true, name: true, email: true } });
+    where.id = { in: cand.filter((u) => m([u.name, u.email])).map((u) => u.id) };
+  }
   const [total, rows] = await Promise.all([
     prisma.user.count({ where }),
     prisma.user.findMany({

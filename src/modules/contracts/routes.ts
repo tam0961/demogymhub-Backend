@@ -13,6 +13,7 @@ import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirro
 import { notifyContract } from '../zalo/service';
 import { mailContractActivated } from '../events/mail';
 import { queueValidityJobs } from '../attendance/face-queue';
+import { makeMatcher } from '../../lib/search';
 import { nextContractCode } from './codes';
 import { activateContract } from './activate';
 import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, needsPtInCharge, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
@@ -380,12 +381,9 @@ contractsRouter.get('/', authorize('contracts.read'), async (req, res) => {
     where.endDate = { gte: today, lte: addDays(today, q.expiring_within_days) };
   }
   if (q.q) {
-    where.OR = [
-      { code: { contains: q.q, mode: 'insensitive' } },
-      { member: { name: { contains: q.q, mode: 'insensitive' } } },
-      { member: { phone: { contains: q.q } } },
-      { member: { code: { contains: q.q, mode: 'insensitive' } } },
-    ];
+    const m = makeMatcher(q.q);
+    const cand = await prisma.contract.findMany({ where, select: { id: true, code: true, member: { select: { name: true, code: true, phone: true } } } });
+    where.id = { in: cand.filter((c) => m([c.code, c.member.name, c.member.code], [c.member.phone])).map((c) => c.id) };
   }
   const [total, rows] = await Promise.all([
     prisma.contract.count({ where }),
