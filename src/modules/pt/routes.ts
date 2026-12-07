@@ -20,13 +20,13 @@ export const ptRouter = Router();
 type Row = PtSession & {
   member: Pick<Member, 'id' | 'code' | 'name' | 'phone'> | null;
   trainer: Pick<User, 'id' | 'name'>;
-  contract: { code: string; sessionsLeft: number | null } | null;
+  contract: { code: string; sessionsLeft: number | null; sessionsTotal: number | null; package: { name: string } } | null;
 };
 
 const include = {
   member: { select: { id: true, code: true, name: true, phone: true } },
   trainer: { select: { id: true, name: true } },
-  contract: { select: { code: true, sessionsLeft: true } },
+  contract: { select: { code: true, sessionsLeft: true, sessionsTotal: true, package: { select: { name: true } } } },
 } satisfies Prisma.PtSessionInclude;
 
 const toApi = (s: Row) => ({
@@ -37,6 +37,8 @@ const toApi = (s: Row) => ({
   contract_id: s.contractId,
   contract_code: s.contract?.code ?? null,
   sessions_left: s.contract?.sessionsLeft ?? null,
+  sessions_total: s.contract?.sessionsTotal ?? null,
+  package_name: s.contract?.package.name ?? null,
   start_at: s.startAt.toISOString(),
   end_at: s.endAt.toISOString(),
   status: s.status,
@@ -85,7 +87,20 @@ ptRouter.get('/sessions', authorize('pt_sessions.read'), async (req, res) => {
   if (q.member_id) where.memberId = q.member_id;
   where.trainerId = ownOnly(req) ? req.auth!.userId : q.trainer_id;
   const rows = await prisma.ptSession.findMany({ where, include, orderBy: { startAt: 'asc' }, take: 500 });
-  res.json({ data: rows.map(toApi) });
+  const memberIds = [...new Set(rows.map((r) => r.memberId).filter((x): x is string => !!x))];
+  const ins = memberIds.length && rows.length
+    ? await prisma.checkin.findMany({
+        where: { memberId: { in: memberIds }, result: 'allowed', checkedInAt: { gte: dayRange(vnDayOf(rows[0].startAt)).gte, lt: dayRange(vnDayOf(rows[rows.length - 1].startAt)).lt } },
+        select: { memberId: true, checkedInAt: true },
+        orderBy: { checkedInAt: 'asc' },
+      })
+    : [];
+  const checkedInAt = (r: (typeof rows)[number]) => {
+    const day = vnDayOf(r.startAt);
+    const hit = ins.filter((c) => c.memberId === r.memberId && c.checkedInAt <= r.endAt && vnDayOf(c.checkedInAt) === day).pop();
+    return hit?.checkedInAt.toISOString() ?? null;
+  };
+  res.json({ data: rows.map((r) => ({ ...toApi(r), checked_in_at: checkedInAt(r) })) });
 });
 
 const offRangeSchema = z.object({ from: z.string().regex(DATE_RE), to: z.string().regex(DATE_RE), branch_id: z.string().uuid().optional() });

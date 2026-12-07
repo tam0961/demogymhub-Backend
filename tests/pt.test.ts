@@ -68,6 +68,22 @@ describe('pt sessions', () => {
     expect((await prisma.contract.findUniqueOrThrow({ where: { id: contractId } })).sessionsLeft).toBe(1);
   });
 
+  it('lists package name, contract total and the member check-in before the session end', async () => {
+    const day = '2032-03-03';
+    const start = new Date(`${day}T16:00:00+07:00`);
+    await prisma.ptSession.create({ data: { branchId: nb, trainerId, memberId, contractId, startAt: start, endAt: new Date(start.getTime() + 3600000) } });
+    const mk = (time: string, result: string) => prisma.checkin.create({ data: { memberId, branchId: nb, result, checkedInAt: new Date(`${day}T${time}+07:00`) } });
+    await mk('15:40:00', 'allowed');
+    await mk('15:50:00', 'denied');
+    await mk('17:30:00', 'allowed');
+    const r = await request(app).get('/api/pt/sessions').set(h(reception)).query({ from: day, to: day });
+    expect(r.status).toBe(200);
+    const row = r.body.data.find((s: { contract_id: string }) => s.contract_id === contractId);
+    expect(row.sessions_total).toBe(2);
+    expect(row.package_name).toMatch(/^PT /);
+    expect(row.checked_in_at).toBe(new Date(`${day}T15:40:00+07:00`).toISOString());
+  });
+
   it('trainer sees only own sessions and cannot create', async () => {
     const list = await request(app).get('/api/pt/sessions').set(h(trainerTok)).query({ from: '2030-01-15', to: '2030-01-15' });
     expect(list.status).toBe(200);
