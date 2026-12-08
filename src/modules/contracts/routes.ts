@@ -390,7 +390,7 @@ contractsRouter.get('/', authorize('contracts.read'), async (req, res) => {
     prisma.contract.findMany({
       where,
       include: { member: true, package: true, branch: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (q.page - 1) * q.limit,
       take: q.limit,
     }),
