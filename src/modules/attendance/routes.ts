@@ -264,7 +264,7 @@ attendancePublicRouter.post('/facepush/:key', async (req, res) => {
 });
 
 async function scanMemberView(memberId: string, branchId: string, todayStr: string) {
-  const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, code: true, name: true, phone: true, status: true, branchId: true } });
+  const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, code: true, name: true, phone: true, status: true, branchId: true, createdAt: true } });
   if (!m) return null;
   const photo = await prisma.memberPhoto.findUnique({ where: { memberId: m.id }, select: { updatedAt: true } });
   const contracts = await prisma.contract.findMany({
@@ -289,6 +289,7 @@ async function scanMemberView(memberId: string, branchId: string, todayStr: stri
       code: m.code,
       name: m.name,
       phone: m.phone,
+      joined_at: new Date(m.createdAt.getTime() + 7 * 3600_000).toISOString().slice(0, 10),
       branch_id: m.branchId,
       has_photo: !!photo,
       photo_version: photo ? photo.updatedAt.getTime() : null,
