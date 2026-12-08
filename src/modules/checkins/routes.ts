@@ -6,7 +6,7 @@ import { DATE_RE, dateOnly, dayRange, todayVN } from '../../lib/dates';
 import { notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize, authorizeAny } from '../../middlewares/auth';
-import { contractToApi, lockContract } from '../contracts/service';
+import { contractToApi, lockContract, overdueDays } from '../contracts/service';
 import { branchFilter } from '../rbac/scope';
 import { denyViewOnly, requireBranchStaff } from './guard';
 
@@ -47,6 +47,7 @@ type Outcome = { result: 'allowed' | 'denied'; reason: string | null; contract: 
 
 export type Actor = { userId: string | null; ip?: string };
 
+const OVERDUE_BLOCK_DAYS = 3;
 const MERGE_WINDOW_MS = 60 * 60_000;
 
 async function logDenied(actor: Actor, m: Member, branchId: string, reason: string, contract: Contract | null): Promise<Outcome> {
@@ -80,6 +81,10 @@ export async function evaluateCheckin(actor: Actor, m: Member, branchId: string)
     include: { contract: true },
   });
   if (earliest) return { result: 'allowed', reason: null, contract: earliest.contract, checkinId: earliest.id };
+
+  const owing = await prisma.contract.findMany({ where: { memberId: m.id, status: { in: ['active', 'frozen', 'expired'] }, paymentDueDate: { not: null } } });
+  const overdue = owing.find((c) => overdueDays(c) >= OVERDUE_BLOCK_DAYS);
+  if (overdue) return logDenied(actor, m, m.branchId, 'OVERDUE_DEBT', overdue);
 
   const contracts = await prisma.contract.findMany({
     where: {
