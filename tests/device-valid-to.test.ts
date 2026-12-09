@@ -32,10 +32,10 @@ describe('device valid-to follows payment due date', () => {
     await contract(m, { end: 20 });
     expect(await memberDeviceValidTo(m)).toBe(iso(day(20)));
   });
-  it('unpaid: due date + 2 days, before the contract end', async () => {
+  it('unpaid: due date itself, before the contract end', async () => {
     const m = await member('b');
     await contract(m, { end: 30, paid: 500, due: 5 });
-    expect(await memberDeviceValidTo(m)).toBe(iso(day(7)));
+    expect(await memberDeviceValidTo(m)).toBe(iso(day(5)));
   });
   it('contract ends before the cut-off: end date wins', async () => {
     const m = await member('c');
@@ -45,7 +45,7 @@ describe('device valid-to follows payment due date', () => {
   it('overdue already: date in the past', async () => {
     const m = await member('d');
     await contract(m, { end: 30, paid: 0, due: -10 });
-    expect(await memberDeviceValidTo(m)).toBe(iso(day(-8)));
+    expect(await memberDeviceValidTo(m)).toBe(iso(day(-10)));
   });
   it('no contracts: null', async () => {
     expect(await memberDeviceValidTo(await member('e'))).toBeNull();
