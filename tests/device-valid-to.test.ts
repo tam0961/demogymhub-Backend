@@ -11,7 +11,7 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 const member = async (tag: string) =>
   (await prisma.member.create({ data: { code: `DV${tag}${sfx}`, name: 'DV', phone: `07${(tag + sfx).replace(/\D/g, '').padEnd(8, '3').slice(0, 8)}`, branchId, faceId: `DV${tag}${sfx}` } })).id;
-const contract = (memberId: string, o: { end: number; total?: number; paid?: number; due?: number; status?: 'active' | 'expired' }) =>
+const contract = (memberId: string, o: { end: number; total?: number; paid?: number; due?: number; status?: 'active' | 'expired' | 'cancelled' }) =>
   prisma.contract.create({
     data: {
       code: `DVC${Math.random().toString(36).slice(2, 9)}`,
@@ -46,6 +46,11 @@ describe('device valid-to follows payment due date', () => {
     const m = await member('d');
     await contract(m, { end: 30, paid: 0, due: -10 });
     expect(await memberDeviceValidTo(m)).toBe(iso(day(-10)));
+  });
+  it('cancelled: the cancel date (today), not the old end date', async () => {
+    const m = await member('f');
+    await contract(m, { end: 40, status: 'cancelled' });
+    expect(await memberDeviceValidTo(m)).toBe(iso(day(0)));
   });
   it('no contracts: null', async () => {
     expect(await memberDeviceValidTo(await member('e'))).toBeNull();

@@ -12,7 +12,7 @@ import { contractPdf } from './pdf';
 import { driveScriptCode, ensureDriveSecret, folderIdOf, getDriveCfg, retryMirror, saveDriveCfg, storeAndMailSigned, storeInBackground, validFolderId, validScriptUrl } from './files';
 import { notifyContract } from '../zalo/service';
 import { mailContractActivated } from '../events/mail';
-import { queueValidityJobs } from '../attendance/face-queue';
+import { queueDeleteJobs, queueValidityJobs } from '../attendance/face-queue';
 import { makeMatcher } from '../../lib/search';
 import { nextContractCode } from './codes';
 import { activateContract } from './activate';
@@ -639,6 +639,9 @@ contractsRouter.delete('/:id', authorize('contracts.edit'), async (req, res) => 
     await syncMemberStatus(tx, cur.memberId);
   });
   await audit(userId, 'contract.deleted', { contract_id: cur.id, code: cur.code, member_id: cur.memberId, status: cur.status, total: cur.totalAmount, with_payments: withPayments }, req.ip, cur.id);
+  const left = await prisma.contract.count({ where: { memberId: cur.memberId } });
+  if (left === 0) void queueDeleteJobs(cur.memberId, userId, req.ip, 'contract_deleted');
+  else void queueValidityJobs(cur.memberId, userId, req.ip, 'contract_deleted');
   res.json({ data: { id: cur.id, deleted: true } });
 });
 
@@ -663,5 +666,6 @@ contractsRouter.post('/:id/cancel', authorize('contracts.cancel'), async (req, r
     return u;
   });
   await audit(userId, 'contract.cancelled', { contract_id: cur.id, reason: b.reason }, req.ip, cur.id);
+  void queueValidityJobs(cur.memberId, userId, req.ip, 'contract_cancelled');
   res.json({ data: contractToApi(c) });
 });

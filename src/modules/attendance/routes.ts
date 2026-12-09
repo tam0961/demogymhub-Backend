@@ -199,14 +199,14 @@ attendancePublicRouter.get('/jobs/:key', async (req, res) => {
   for (const j of jobs) {
     await prisma.faceJob.update({ where: { id: j.id }, data: { status: 'claimed', claimedAt: new Date() } });
     const m = await prisma.member.findUnique({ where: { id: j.memberId }, select: { code: true, name: true, faceId: true } });
-    const photo = j.kind === 'validity' ? null : await prisma.memberPhoto.findUnique({ where: { memberId: j.memberId } });
+    const photo = j.kind !== 'enroll' ? null : await prisma.memberPhoto.findUnique({ where: { memberId: j.memberId } });
     if (!m) continue;
     out.push({
       id: j.id,
       kind: j.kind,
       employee_no: deviceEmpNo(m.code, m.faceId),
       name: m.name,
-      valid_to: await memberDeviceValidTo(j.memberId),
+      valid_to: j.kind === 'delete' ? new Date(Date.now() + 7 * 3600_000 - 86400000).toISOString().slice(0, 10) : await memberDeviceValidTo(j.memberId),
       photo: photo ? Buffer.from(photo.data).toString('base64') : null,
     });
   }
@@ -222,7 +222,7 @@ attendancePublicRouter.post('/jobs/:key/done', express.json(), async (req, res) 
   const b = z.object({ id: uuid, ok: z.boolean(), message: z.string().max(300).optional() }).parse(req.body);
   const job = await prisma.faceJob.findFirst({ where: { id: b.id, deviceId: device.id }, select: { kind: true, memberId: true } });
   await prisma.faceJob.updateMany({ where: { id: b.id, deviceId: device.id }, data: { status: b.ok ? 'done' : 'failed', message: b.message ?? null, finishedAt: new Date() } });
-  if (job?.kind === 'validity') await audit(null, b.ok ? 'face.validity_applied' : 'face.validity_failed', { device_id: device.id, job_id: b.id, message: b.message ?? null }, undefined, job.memberId);
+  if (job && job.kind !== 'enroll') await audit(null, `face.${job.kind}_${b.ok ? 'applied' : 'failed'}`, { device_id: device.id, job_id: b.id, message: b.message ?? null }, undefined, job.memberId);
   res.json({ status: 'ok' });
 });
 

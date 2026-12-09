@@ -38,3 +38,19 @@ export async function queueValidityJobs(memberId: string, userId: string | null,
     return 0;
   }
 }
+
+/** Remove the member from the devices of their branch (contract deleted and nothing left). */
+export async function queueDeleteJobs(memberId: string, userId: string | null, ip?: string, reason = 'contract_deleted'): Promise<number> {
+  try {
+    const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, branchId: true, faceId: true } });
+    if (!m?.faceId) return 0;
+    const devices = await prisma.staffDevice.findMany({ where: { branchId: m.branchId }, select: { id: true } });
+    if (!devices.length) return 0;
+    await prisma.faceJob.updateMany({ where: { memberId: m.id, status: { in: ['pending', 'claimed'] } }, data: { status: 'failed', message: 'Replaced by a newer request', finishedAt: new Date() } });
+    await Promise.all(devices.map((d) => prisma.faceJob.create({ data: { deviceId: d.id, memberId: m.id, kind: 'delete', createdBy: userId } })));
+    await audit(userId, 'face.delete_requested', { member_id: m.id, devices: devices.length, reason }, ip, m.id);
+    return devices.length;
+  } catch {
+    return 0;
+  }
+}
