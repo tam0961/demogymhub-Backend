@@ -69,6 +69,7 @@ export function createApp() {
   app.use('/api/members/:id/meal-plans/email', express.json({ limit: '1500kb' }));
   app.use('/api/settings/print-templates', express.json({ limit: '1500kb' }));
   app.use('/api/tickets/:id/email', express.json({ limit: '1500kb' }));
+  app.use('/api/ipad/sessions/:token', express.json({ limit: '1500kb' }));
   app.use(
     express.json({
       limit: '300kb',

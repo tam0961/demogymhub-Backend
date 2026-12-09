@@ -60,7 +60,7 @@ ipadRouter.put('/sessions/:token', authorize('contracts.create'), async (req, re
   const cur = await load(token);
   const b = stageSchema.parse(req.body);
   const payload = b.payload ?? null;
-  if (payload && JSON.stringify(payload).length > 20000) throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Payload too large');
+  if (payload && JSON.stringify(payload).length > 1_400_000) throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Payload too large');
   await save(token, { stage: b.stage, payload, signature: null, paired: cur.paired, code: cur.code });
   res.json({ data: { stage: b.stage } });
 });
