@@ -357,6 +357,32 @@ const pkgGroup = (p: { category: string; displayGroup: string | null }): 'member
 const kindOf = (p: { category: string; displayGroup: string | null }): Kind | null => (p.displayGroup === 'pt_group' || p.category === 'pt_group' ? 'group' : p.category === 'member' ? 'member' : p.category === 'pt_1on1' || p.category === 'pt_1on2' ? 'pt' : null);
 const fmtDay = (d: Date) => d.toISOString().slice(0, 10);
 
+reportsRouter.get('/today-summary', authorizeAny('reports.view', 'contracts.read'), async (req, res) => {
+  const p = q.parse(req.query);
+  const bf = branchFilter(req, p.branch_id);
+  const todayStr = todayVN();
+  const [y, m] = [Number(todayStr.slice(0, 4)), Number(todayStr.slice(5, 7))];
+  const monthFrom = dayRange(`${y}-${String(m).padStart(2, '0')}-01`).gte;
+  const monthTo = dayRange(fmtDay(new Date(Date.UTC(y, m, 0)))).lt;
+  const range = dayRange(todayStr);
+  const [signedToday, paidToday, signedMonth, activeMembers] = await Promise.all([
+    prisma.contract.findMany({ where: { ...bf, createdAt: range, status: { not: 'cancelled' } }, select: { totalAmount: true } }),
+    prisma.payment.aggregate({ where: { ...bf, status: 'confirmed', confirmedAt: range }, _sum: { amount: true } }),
+    prisma.contract.findMany({ where: { ...bf, createdAt: { gte: monthFrom, lt: monthTo }, status: { not: 'cancelled' } }, select: { totalAmount: true, package: { select: { category: true, displayGroup: true } } } }),
+    prisma.member.count({ where: { ...bf, status: 'active' } }),
+  ]);
+  const sum = (rows: { totalAmount: number }[]) => rows.reduce((s, c) => s + c.totalAmount, 0);
+  res.json({
+    data: {
+      revenue_today: sum(signedToday),
+      collected_today: paidToday._sum.amount ?? 0,
+      new_contracts_today: signedToday.length,
+      active_members: activeMembers,
+      revenue_month: sum(signedMonth.filter((c) => kindOf(c.package))),
+    },
+  });
+});
+
 reportsRouter.get('/business', authorize('reports.view'), async (req, res) => {
   const p = businessQ.parse(req.query);
   const bf = branchFilter(req, p.branch_id);
