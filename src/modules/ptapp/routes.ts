@@ -9,6 +9,7 @@ import { authenticate } from '../../middlewares/auth';
 import { contribution, inRangeWhere, monthRange } from '../payroll/service';
 import { branchFilter } from '../rbac/scope';
 import { createPtSession } from '../pt/routes';
+import { assertTrainer } from '../pt/shared';
 import { listPlans, prefillFor, savePlan, updatePlan } from '../mealplan/service';
 import { toApi as inbodyToApi } from '../inbody/routes';
 import { makeMatcher } from '../../lib/search';
@@ -29,7 +30,7 @@ const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'] as const;
 
 ptAppRouter.get('/members/:id/photo', async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
-  const owns = await prisma.contract.findFirst({ where: { memberId: id, ptUserId: me(req) }, select: { id: true } });
+  const owns = (await prisma.contract.findFirst({ where: { memberId: id, ptUserId: me(req) }, select: { id: true } })) ?? (await prisma.groupRegistration.findFirst({ where: { memberId: id, class: { trainerId: me(req) } }, select: { id: true } }));
   if (!owns) throw notFound('Photo not found');
   const photo = await prisma.memberPhoto.findUnique({ where: { memberId: id } });
   if (!photo) throw notFound('Photo not found');
@@ -120,7 +121,10 @@ ptAppRouter.get('/classes', async (req, res) => {
     where: { ...branchFilter(req), startAt: { gte: dayRange(q.from).gte, lt: dayRange(q.to).lt } },
     include: {
       trainer: { select: { id: true, name: true } },
-      registrations: { where: { status: { in: ['booked', 'attended', 'absent'] } }, select: { id: true, name: true, phone: true, status: true } },
+      registrations: {
+        where: { status: { in: ['booked', 'attended', 'absent'] } },
+        select: { id: true, name: true, phone: true, status: true, memberId: true, member: { select: { photo: { select: { updatedAt: true } } } }, contract: { select: { sessionsTotal: true, sessionsLeft: true } } },
+      },
     },
     orderBy: { startAt: 'asc' },
     take: 500,
@@ -137,9 +141,43 @@ ptAppRouter.get('/classes', async (req, res) => {
       capacity: c.capacity,
       status: c.status,
       registered: c.registrations.length,
-      registrations: c.trainerId === me(req) ? c.registrations : [],
+      registrations: c.trainerId === me(req)
+        ? c.registrations.map((r) => ({
+            id: r.id,
+            name: r.name,
+            phone: r.phone,
+            status: r.status,
+            member_id: r.memberId,
+            has_photo: !!r.member.photo,
+            photo_version: r.member.photo ? r.member.photo.updatedAt.getTime() : null,
+            sessions_total: r.contract?.sessionsTotal ?? null,
+            sessions_used: r.contract?.sessionsTotal != null && r.contract.sessionsLeft != null ? r.contract.sessionsTotal - r.contract.sessionsLeft : null,
+          }))
+        : [],
     })),
   });
+});
+
+ptAppRouter.get('/classes/trainers', async (req, res) => {
+  const users = await prisma.user.findMany({
+    where: { status: 'active', userRoles: { some: { role: { key: 'trainer' } } } },
+    select: { id: true, name: true },
+    orderBy: { name: 'asc' },
+  });
+  res.json({ data: users });
+});
+
+ptAppRouter.post('/classes/:id/trainer', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const b = z.object({ trainer_id: z.string().uuid() }).parse(req.body);
+  const cls = await prisma.groupClass.findFirst({ where: { id, ...branchFilter(req) }, select: { id: true, branchId: true, trainerId: true, status: true } });
+  if (!cls) throw notFound('Class not found');
+  if (cls.status === 'cancelled') throw badRequest('CLASS_CANCELLED', 'Class was cancelled');
+  if (cls.trainerId) throw badRequest('TRAINER_SET', 'Class already has a trainer');
+  await assertTrainer(b.trainer_id, cls.branchId);
+  await prisma.groupClass.update({ where: { id }, data: { trainerId: b.trainer_id } });
+  await audit(me(req), 'group_class.trainer_set', { after: { trainer_id: b.trainer_id } }, req.ip, id);
+  res.json({ data: { id, trainer_id: b.trainer_id } });
 });
 
 ptAppRouter.get('/leads', async (req, res) => {

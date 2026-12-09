@@ -16,6 +16,7 @@ import { queueDeleteJobs, queueValidityJobs } from '../attendance/face-queue';
 import { makeMatcher } from '../../lib/search';
 import { nextContractCode } from './codes';
 import { activateContract } from './activate';
+import { markLeadsWon } from '../leads/auto-convert';
 import { PAY_TERM_DAYS, addEvent, contractToApi, isPtCategory, needsPtInCharge, lastPaymentDates, lastPaymentMethods, lockContract, nextDueDate, syncMemberStatus, type Tx } from './service';
 
 export const contractsRouter = Router();
@@ -366,6 +367,7 @@ contractsRouter.post('/', authorize('contracts.create'), async (req, res) => {
     return { c, child };
   });
   await audit(userId, 'contract.created', { contract_id: created.c.id, code: created.c.code, total_amount: total, bundled: created.child?.code ?? null }, req.ip, created.c.id);
+  await markLeadsWon(member, userId, created.c.id);
   res.status(201).json({ data: contractToApi(created.c, created.child ? { bundled: [created.child] } : {}) });
 });
 
