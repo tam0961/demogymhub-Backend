@@ -220,7 +220,9 @@ attendancePublicRouter.post('/jobs/:key/done', express.json(), async (req, res) 
     return;
   }
   const b = z.object({ id: uuid, ok: z.boolean(), message: z.string().max(300).optional() }).parse(req.body);
+  const job = await prisma.faceJob.findFirst({ where: { id: b.id, deviceId: device.id }, select: { kind: true, memberId: true } });
   await prisma.faceJob.updateMany({ where: { id: b.id, deviceId: device.id }, data: { status: b.ok ? 'done' : 'failed', message: b.message ?? null, finishedAt: new Date() } });
+  if (job?.kind === 'validity') await audit(null, b.ok ? 'face.validity_applied' : 'face.validity_failed', { device_id: device.id, job_id: b.id, message: b.message ?? null }, undefined, job.memberId);
   res.json({ status: 'ok' });
 });
 

@@ -191,6 +191,7 @@ contractsRouter.patch('/:id', authorize('contracts.edit'), async (req, res) => {
     return u;
   });
   await audit(userId, 'contract.edited', { contract_id: cur.id, reason: b.reason }, req.ip, cur.id);
+  void queueValidityJobs(cur.memberId, userId, req.ip, 'contract_edited');
   res.json({ data: contractToApi(out) });
 });
 

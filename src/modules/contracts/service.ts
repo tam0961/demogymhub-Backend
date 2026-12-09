@@ -57,7 +57,7 @@ export async function recalcPaid(tx: Tx, contractId: string, push = false) {
   const paymentDueDate = !short ? null : push || !cur.paymentDueDate ? nextDueDate() : cur.paymentDueDate;
   await tx.contract.update({ where: { id: contractId }, data: { paidAmount: paid, paymentDueDate } });
   setTimeout(() => {
-    void prisma.contract.findUnique({ where: { id: contractId }, select: { memberId: true } }).then((c) => c && queueValidityJobs(c.memberId, null));
+    void prisma.contract.findUnique({ where: { id: contractId }, select: { memberId: true } }).then((c) => c && queueValidityJobs(c.memberId, null, undefined, 'payment_change'));
   }, 3000);
   if (push && isDepositContract(cur) && !isDepositContract({ ...cur, paidAmount: paid })) {
     await addEvent(tx, contractId, 'deposit_converted', null, 'paid reached 50%', { paid_amount: paid, total_amount: cur.totalAmount });

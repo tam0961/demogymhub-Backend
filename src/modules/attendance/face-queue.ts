@@ -1,6 +1,7 @@
 import { audit } from '../../lib/audit';
 import { prisma } from '../../lib/prisma';
 import { nextFaceId } from './routes';
+import { memberDeviceValidTo } from './valid-to';
 
 /** Queue the member's photo for every attendance device of their branch. Never throws: saving the photo must not fail because of the device. */
 export async function queueFaceJobs(member: { id: string; code: string; branchId: string; faceId: string | null }, userId: string, ip?: string): Promise<number> {
@@ -23,7 +24,7 @@ export async function queueFaceJobs(member: { id: string; code: string; branchId
 }
 
 /** After a contract is activated: a member who already has a face id gets the new farthest end date pushed to the devices of their branch. */
-export async function queueValidityJobs(memberId: string, userId: string | null, ip?: string): Promise<number> {
+export async function queueValidityJobs(memberId: string, userId: string | null, ip?: string, reason = 'contract_activated'): Promise<number> {
   try {
     const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, branchId: true, faceId: true } });
     if (!m?.faceId) return 0;
@@ -31,7 +32,7 @@ export async function queueValidityJobs(memberId: string, userId: string | null,
     if (!devices.length) return 0;
     await prisma.faceJob.updateMany({ where: { memberId: m.id, kind: 'validity', status: { in: ['pending', 'claimed'] } }, data: { status: 'failed', message: 'Replaced by a newer request', finishedAt: new Date() } });
     await Promise.all(devices.map((d) => prisma.faceJob.create({ data: { deviceId: d.id, memberId: m.id, kind: 'validity', createdBy: userId } })));
-    await audit(userId, 'face.validity_requested', { member_id: m.id, devices: devices.length }, ip, m.id);
+    await audit(userId, 'face.validity_requested', { member_id: m.id, devices: devices.length, reason, valid_to: await memberDeviceValidTo(m.id) }, ip, m.id);
     return devices.length;
   } catch {
     return 0;
