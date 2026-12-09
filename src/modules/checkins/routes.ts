@@ -6,6 +6,7 @@ import { DATE_RE, dateOnly, dayRange, todayVN } from '../../lib/dates';
 import { notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize, authorizeAny } from '../../middlewares/auth';
+import { OVERDUE_BLOCK_DAYS } from '../attendance/valid-to';
 import { contractToApi, lockContract, overdueDays } from '../contracts/service';
 import { branchFilter } from '../rbac/scope';
 import { denyViewOnly, requireBranchStaff } from './guard';
@@ -47,7 +48,6 @@ type Outcome = { result: 'allowed' | 'denied'; reason: string | null; contract: 
 
 export type Actor = { userId: string | null; ip?: string };
 
-const OVERDUE_BLOCK_DAYS = 3;
 const MERGE_WINDOW_MS = 60 * 60_000;
 
 async function logDenied(actor: Actor, m: Member, branchId: string, reason: string, contract: Contract | null): Promise<Outcome> {

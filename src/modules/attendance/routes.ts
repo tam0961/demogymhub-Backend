@@ -6,6 +6,7 @@ import type { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit';
 import { badRequest, conflict, notFound } from '../../lib/errors';
 import { fmtDate, vnDayOf } from '../../lib/dates';
+import { memberDeviceValidTo } from './valid-to';
 import { overdueDays } from '../contracts/service';
 import { prisma } from '../../lib/prisma';
 import { authenticate, authorize } from '../../middlewares/auth';
@@ -199,14 +200,13 @@ attendancePublicRouter.get('/jobs/:key', async (req, res) => {
     await prisma.faceJob.update({ where: { id: j.id }, data: { status: 'claimed', claimedAt: new Date() } });
     const m = await prisma.member.findUnique({ where: { id: j.memberId }, select: { code: true, name: true, faceId: true } });
     const photo = j.kind === 'validity' ? null : await prisma.memberPhoto.findUnique({ where: { memberId: j.memberId } });
-    const last = await prisma.contract.findFirst({ where: { memberId: j.memberId, status: { in: ['active', 'frozen'] }, endDate: { not: null } }, orderBy: { endDate: 'desc' }, select: { endDate: true } });
     if (!m) continue;
     out.push({
       id: j.id,
       kind: j.kind,
       employee_no: deviceEmpNo(m.code, m.faceId),
       name: m.name,
-      valid_to: deviceValidTo(last?.endDate),
+      valid_to: await memberDeviceValidTo(j.memberId),
       photo: photo ? Buffer.from(photo.data).toString('base64') : null,
     });
   }

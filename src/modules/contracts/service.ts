@@ -1,5 +1,6 @@
 import type { Contract, ContractEvent, Member, Package, Payment, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
+import { queueValidityJobs } from '../attendance/face-queue';
 import { addDays, addMonths, dateOnly, fmtDate, todayVN } from '../../lib/dates';
 import { logger } from '../../lib/logger';
 
@@ -55,6 +56,9 @@ export async function recalcPaid(tx: Tx, contractId: string, push = false) {
   const short = paid < cur.totalAmount;
   const paymentDueDate = !short ? null : push || !cur.paymentDueDate ? nextDueDate() : cur.paymentDueDate;
   await tx.contract.update({ where: { id: contractId }, data: { paidAmount: paid, paymentDueDate } });
+  setTimeout(() => {
+    void prisma.contract.findUnique({ where: { id: contractId }, select: { memberId: true } }).then((c) => c && queueValidityJobs(c.memberId, null));
+  }, 3000);
   if (push && isDepositContract(cur) && !isDepositContract({ ...cur, paidAmount: paid })) {
     await addEvent(tx, contractId, 'deposit_converted', null, 'paid reached 50%', { paid_amount: paid, total_amount: cur.totalAmount });
   }

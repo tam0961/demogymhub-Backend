@@ -1,0 +1,23 @@
+import { addDays } from '../../lib/dates';
+import { prisma } from '../../lib/prisma';
+
+export const OVERDUE_BLOCK_DAYS = 3;
+
+/** Device expiry (YYYY-MM-DD): the farthest contract end date, cut short on the last day before payment is overdue for OVERDUE_BLOCK_DAYS. */
+export async function memberDeviceValidTo(memberId: string): Promise<string | null> {
+  const cs = await prisma.contract.findMany({
+    where: { memberId, status: { in: ['active', 'frozen', 'expired'] } },
+    select: { status: true, endDate: true, totalAmount: true, paidAmount: true, paymentDueDate: true },
+  });
+  let end: Date | null = null;
+  let cut: Date | null = null;
+  for (const c of cs) {
+    if (c.status !== 'expired' && c.endDate && (!end || c.endDate > end)) end = c.endDate;
+    if (c.paymentDueDate && c.paidAmount < c.totalAmount) {
+      const d = addDays(c.paymentDueDate, OVERDUE_BLOCK_DAYS - 1);
+      if (!cut || d < cut) cut = d;
+    }
+  }
+  const v = end && cut ? (cut < end ? cut : end) : end ?? cut;
+  return v ? v.toISOString().slice(0, 10) : null;
+}
