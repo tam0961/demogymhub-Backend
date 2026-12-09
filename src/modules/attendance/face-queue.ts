@@ -39,8 +39,8 @@ export async function queueValidityJobs(memberId: string, userId: string | null,
   }
 }
 
-/** Remove the member from the devices of their branch (contract deleted and nothing left). */
-export async function queueDeleteJobs(memberId: string, userId: string | null, ip?: string, reason = 'contract_deleted'): Promise<number> {
+/** Remove the member (and the face) from the devices of their branch. */
+export async function queueDeleteJobs(memberId: string, userId: string | null, ip?: string, reason = 'contract_deleted', validTo?: string): Promise<number> {
   try {
     const m = await prisma.member.findUnique({ where: { id: memberId }, select: { id: true, branchId: true, faceId: true } });
     if (!m?.faceId) return 0;
@@ -48,7 +48,7 @@ export async function queueDeleteJobs(memberId: string, userId: string | null, i
     if (!devices.length) return 0;
     await prisma.faceJob.updateMany({ where: { memberId: m.id, status: { in: ['pending', 'claimed'] } }, data: { status: 'failed', message: 'Replaced by a newer request', finishedAt: new Date() } });
     await Promise.all(devices.map((d) => prisma.faceJob.create({ data: { deviceId: d.id, memberId: m.id, kind: 'delete', createdBy: userId } })));
-    await audit(userId, 'face.delete_requested', { member_id: m.id, devices: devices.length, reason }, ip, m.id);
+    await audit(userId, 'face.delete_requested', { member_id: m.id, devices: devices.length, reason, valid_to: validTo ?? null }, ip, m.id);
     return devices.length;
   } catch {
     return 0;

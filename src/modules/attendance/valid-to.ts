@@ -18,7 +18,7 @@ export async function memberDeviceValidTo(memberId: string): Promise<string | nu
       if (!end || e > end) end = e;
       continue;
     }
-    if (c.status !== 'expired' && c.endDate && (!end || c.endDate > end)) end = c.endDate;
+    if (c.endDate && (!end || c.endDate > end)) end = c.endDate;
     if (c.paymentDueDate && c.paidAmount < c.totalAmount) {
       const d = addDays(c.paymentDueDate, OVERDUE_BLOCK_DAYS - 1);
       if (!cut || d < cut) cut = d;

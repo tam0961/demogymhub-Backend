@@ -56,3 +56,11 @@ describe('device valid-to follows payment due date', () => {
     expect(await memberDeviceValidTo(await member('e'))).toBeNull();
   });
 });
+
+describe('stale face purge', () => {
+  it('expired contract still gives its end date as the expiry', async () => {
+    const m = await member('g');
+    await contract(m, { end: -200, status: 'expired' });
+    expect(await memberDeviceValidTo(m)).toBe(iso(day(-200)));
+  });
+});
