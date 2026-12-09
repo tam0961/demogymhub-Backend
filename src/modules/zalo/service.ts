@@ -238,6 +238,7 @@ export async function notifyContract(contractId: string) {
   try {
     const c = await prisma.contract.findUnique({ where: { id: contractId }, include: { member: true, package: true } });
     if (!c || c.status !== 'active') return;
+    if (c.totalAmount === 0 && !c.package.category.startsWith('pt_')) return;
     const event: ZnsEvent = 'new_contract';
     await sendZns({
       event,
