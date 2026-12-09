@@ -161,6 +161,7 @@ function currentToApi(r: CurRow, nextStartDate: string | null = null, endOverrid
     package_type: r.package.type,
     start_date: fmtDate(r.startDate),
     end_date: fmtDate(endOverride ?? r.endDate),
+    own_end_date: endOverride ? fmtDate(r.endDate) : null,
     sessions_left: r.sessionsLeft,
     next_start_date: nextStartDate,
     next_package: nextPackage,
