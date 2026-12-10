@@ -5,7 +5,7 @@ import { PDFDocument, rgb, type PDFFont, type PDFImage } from 'pdf-lib';
 import type { Branch, Contract, Member, Package } from '@prisma/client';
 import { fmtDate, todayVN } from '../../lib/dates';
 import { getTemplate, type TemplateKey } from '../printing/routes';
-import { isDepositContract } from './service';
+import { hasUsageDeadline, isDepositContract, ptUsageDeadline } from './service';
 import { htmlToRows, isHtml } from './htmlRows';
 
 const FONT_DIR = path.resolve(process.cwd(), 'assets', 'fonts');
@@ -30,6 +30,7 @@ export function contractValues(c: PdfContract): Record<string, string> {
     goi_tap: c.packageName ?? c.package.name,
     ngay_bat_dau: dmy(c.startDate),
     ngay_het_han: dmy(c.endDate),
+    han_su_dung: hasUsageDeadline(c.package.category) ? dmy(ptUsageDeadline(c.endDate, c.sessionsTotal)) : '-',
     tong_tien: vnd(c.totalAmount),
     da_thanh_toan: vnd(c.paidAmount),
     con_thieu: vnd(Math.max(0, c.totalAmount - c.paidAmount)),
