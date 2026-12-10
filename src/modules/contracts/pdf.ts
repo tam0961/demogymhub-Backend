@@ -44,7 +44,7 @@ export function contractValues(c: PdfContract): Record<string, string> {
     so_buoi: c.sessionsTotal != null ? String(c.sessionsTotal) : '-',
     so_thang: '-',
     loai_hop_dong: c.renewedFromId ? 'Gia hạn' : 'Mới',
-    han_thanh_toan: '-',
+    han_thanh_toan: dmy(c.paymentDueDate),
     gia_tri_goi: vnd(c.totalAmount + c.discount),
     giam_gia: vnd(c.discount),
     phuong_thuc: '-',
