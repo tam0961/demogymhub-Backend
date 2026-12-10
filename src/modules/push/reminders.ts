@@ -1,3 +1,4 @@
+import { addDays, dateOnly, todayVN } from '../../lib/dates';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { sendPush } from '../../lib/push';
@@ -8,9 +9,14 @@ const WINDOW_MIN = 10;
 
 const hhmm = (d: Date) => d.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false });
 
-async function once(key: string) {
-  return (await redis.set(key, '1', 'EX', 6 * 3600, 'NX')) === 'OK';
+async function once(key: string, ttl = 6 * 3600) {
+  return (await redis.set(key, '1', 'EX', ttl, 'NX')) === 'OK';
 }
+
+const vnParts = (now: Date) => {
+  const vn = new Date(now.getTime() + 7 * 3600000);
+  return { dow: vn.getUTCDay(), hour: vn.getUTCHours() };
+};
 
 export async function remindUpcoming(now = new Date()): Promise<number> {
   const from = new Date(now.getTime() + (LEAD_MIN - WINDOW_MIN) * 60000);
@@ -39,8 +45,43 @@ export async function remindUpcoming(now = new Date()): Promise<number> {
   return sent;
 }
 
+export async function remindGroupSignup(now = new Date()): Promise<number> {
+  const { dow, hour } = vnParts(now);
+  if (dow !== 6 || hour !== 20) return 0;
+  if (!(await once(`push:remind:signup:${todayVN(now)}`, 24 * 3600))) return 0;
+  const pts = await prisma.user.findMany({ where: { status: 'active', userRoles: { some: { role: { key: 'trainer' } } } }, select: { id: true } });
+  let sent = 0;
+  for (const u of pts) sent += await sendPush(u.id, { title: 'Đăng ký lớp nhóm', body: 'Nhớ đăng ký lịch lớp nhóm cho tuần tới', url: '/pt-app' });
+  return sent;
+}
+
+export async function remindPaymentDue(now = new Date()): Promise<number> {
+  const { hour } = vnParts(now);
+  if (hour !== 9) return 0;
+  const today = todayVN(now);
+  if (!(await once(`push:remind:paydue:${today}`, 24 * 3600))) return 0;
+  const due = dateOnly(today);
+  const list = await prisma.contract.findMany({
+    where: { status: { in: ['active', 'signed'] }, paymentDueDate: { gte: due, lte: addDays(due, 1) } },
+    include: { member: { select: { name: true } } },
+  });
+  const byUser = new Map<string, string[]>();
+  for (const c of list) {
+    const to = c.saleUserId ?? c.ptUserId;
+    if (!to || c.totalAmount - c.paidAmount <= 0) continue;
+    const day = c.paymentDueDate!.getTime() === due.getTime() ? 'hôm nay' : 'ngày mai';
+    byUser.set(to, [...(byUser.get(to) ?? []), `${c.member.name} (${day})`]);
+  }
+  let sent = 0;
+  for (const [id, names] of byUser) {
+    const body = names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} và ${names.length - 3} khách khác`;
+    sent += await sendPush(id, { title: 'Khách đến hạn thanh toán', body, url: '/pt-app' });
+  }
+  return sent;
+}
+
 export function startPushReminderJob() {
-  const run = () => remindUpcoming().catch((e) => logger.error({ err: e }, 'push reminder job failed'));
+  const run = () => Promise.all([remindUpcoming(), remindGroupSignup(), remindPaymentDue()]).catch((e) => logger.error({ err: e }, 'push reminder job failed'));
   const timer = setInterval(run, 60_000);
   timer.unref();
   void run();

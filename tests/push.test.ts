@@ -2,7 +2,7 @@ import request from 'supertest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { notifyLead, transport } from '../src/lib/push';
-import { remindUpcoming } from '../src/modules/push/reminders';
+import { remindGroupSignup, remindUpcoming } from '../src/modules/push/reminders';
 import { app, branchId, makeUser, tokenFor } from './helpers';
 
 let t1: string;
@@ -60,6 +60,18 @@ describe('push triggers', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(spy).toHaveBeenCalledTimes(2);
     expect(String(spy.mock.calls[1][1])).toContain('Lead X');
+    spy.mockRestore();
+  });
+});
+
+describe('group signup reminder', () => {
+  it('fires once on Saturday 20:00 VN and not at other times', async () => {
+    await prisma.pushSubscription.create({ data: { userId: t1Id, endpoint: `https://push.example.test/s${Date.now()}`, p256dh: 'k', auth: 'a' } });
+    const spy = vi.spyOn(transport, 'send').mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    const sat = new Date(Date.UTC(2031, 0, 4, 13, 5));
+    expect(await remindGroupSignup(new Date(Date.UTC(2031, 0, 4, 12, 5)))).toBe(0);
+    expect(await remindGroupSignup(sat)).toBeGreaterThanOrEqual(1);
+    expect(await remindGroupSignup(sat)).toBe(0);
     spy.mockRestore();
   });
 });
