@@ -87,8 +87,15 @@ function wrap(text: string, font: PDFFont, size: number, max: number): string[] 
 }
 
 export async function contractPdf(c: PdfContract): Promise<Buffer> {
-  const bundled = await prisma.contract.findMany({ where: { bundleOfId: c.id }, select: { code: true }, orderBy: { createdAt: 'asc' } });
-  const v = { ...contractValues(c), ma_hd_member_tang_kem: bundled.length ? bundled.map((b) => b.code).join(', ') : '-' };
+  const bundled = await prisma.contract.findMany({ where: { bundleOfId: c.id }, select: { code: true, packageName: true, durationDays: true, startDate: true, endDate: true, package: { select: { name: true } } }, orderBy: { createdAt: 'asc' } });
+  const gift = (f: (g: (typeof bundled)[number]) => string) => (bundled.length ? bundled.map(f).join('; ') : '-');
+  const months = (d: number | null) => (d ? `${Math.max(1, Math.round(d / 30))} tháng` : '-');
+  const v = {
+    ...contractValues(c),
+    ma_hd_member_tang_kem: bundled.length ? bundled.map((b) => b.code).join(', ') : '-',
+    ten_goi_tang_kem: gift((g) => g.packageName ?? g.package.name),
+    thoi_han_tang_kem: gift((g) => `${months(g.durationDays)} (từ ${dmy(g.startDate)} đến ${dmy(g.endDate)})`),
+  };
   return templatePdf(await getTemplate(templateKeyFor(c)), v, c.signatureData, c.signedAt);
 }
 
