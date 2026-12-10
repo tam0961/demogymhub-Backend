@@ -4,6 +4,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, rgb, type PDFFont, type PDFImage } from 'pdf-lib';
 import type { Branch, Contract, Member, Package } from '@prisma/client';
 import { fmtDate, todayVN } from '../../lib/dates';
+import { prisma } from '../../lib/prisma';
 import { getTemplate, type TemplateKey } from '../printing/routes';
 import { hasUsageDeadline, isDepositContract, ptUsageDeadline } from './service';
 import { htmlToRows, isHtml } from './htmlRows';
@@ -86,7 +87,9 @@ function wrap(text: string, font: PDFFont, size: number, max: number): string[] 
 }
 
 export async function contractPdf(c: PdfContract): Promise<Buffer> {
-  return templatePdf(await getTemplate(templateKeyFor(c)), contractValues(c), c.signatureData, c.signedAt);
+  const bundled = await prisma.contract.findMany({ where: { bundleOfId: c.id }, select: { code: true }, orderBy: { createdAt: 'asc' } });
+  const v = { ...contractValues(c), ma_hd_member_tang_kem: bundled.length ? bundled.map((b) => b.code).join(', ') : '-' };
+  return templatePdf(await getTemplate(templateKeyFor(c)), v, c.signatureData, c.signedAt);
 }
 
 export async function templatePdf(tpl: { title: string; body: string }, v: Record<string, string>, signatureData: string | null, signedAt: Date | null): Promise<Buffer> {
