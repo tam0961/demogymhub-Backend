@@ -62,7 +62,7 @@ const bodySchema = z.object({
       member_id: uuid.optional(),
       name: z.string().trim().min(1).max(100).optional(),
       phone: phone.optional(),
-      dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      birth_year: z.number().int().min(1900).max(new Date().getFullYear()).optional(),
     })
     .optional(),
   branch_id: uuid.optional(),
@@ -89,7 +89,7 @@ interface Plan {
   sessionsLeft: number | null;
   targetPackage?: Package;
   targetMemberId?: string;
-  newMember?: { name: string; phone: string; dob: string };
+  newMember?: { name: string; phone: string };
   targetBranchId?: string;
   remaining?: number;
   scheduled?: boolean;
@@ -231,9 +231,9 @@ async function plan(db: Db, access: Access, c: Loaded, input: TicketInput, today
         out.data = { ...out.data, memberId: found.id };
       } else {
         if (!tm.name) throw badRequest('NAME_REQUIRED', 'A name is required to create the new member');
-        out.newMember = { name: tm.name, phone: tm.phone!, dob: tm.dob! };
+        out.newMember = { name: tm.name, phone: tm.phone! };
       }
-      if (!tm.dob) throw badRequest('RECEIVER_INFO_REQUIRED', 'The receiver needs a date of birth');
+      if (!tm.birth_year) throw badRequest('RECEIVER_INFO_REQUIRED', 'The receiver needs a birth year');
     }
     return out;
   }
@@ -291,7 +291,7 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   if (p.newMember) {
     const dup = await tx.member.findFirst({ where: { phone: p.newMember.phone }, select: { id: true } });
     if (dup) throw conflict('DUPLICATE_PHONE', 'Phone number already exists');
-    const m = await tx.member.create({ data: { code: await nextMemberCode(), name: p.newMember.name, phone: p.newMember.phone, dob: dateOnly(p.newMember.dob), branchId: c.branchId } });
+    const m = await tx.member.create({ data: { code: await nextMemberCode(), name: p.newMember.name, phone: p.newMember.phone, branchId: c.branchId } });
     newMemberId = m.id;
   }
   const memberId = p.targetMemberId ?? newMemberId;

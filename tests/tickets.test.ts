@@ -202,7 +202,7 @@ describe('fees and effects', () => {
   it('transfer: fixed 500000 fee, creates the new member, a receptionist applies it at once', async () => {
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
     const newPhone = phone();
-    const r = await post(rec, c.id, { type: 'transfer', to_member: { phone: newPhone, name: 'Nguoi Nhan', dob: '1995-05-05' }, paid: 500_000 });
+    const r = await post(rec, c.id, { type: 'transfer', to_member: { phone: newPhone, name: 'Nguoi Nhan', birth_year: 1995 }, paid: 500_000 });
     expect(r.status).toBe(201);
     expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 500_000 });
     const m = await prisma.member.findFirstOrThrow({ where: { phone: newPhone } });
