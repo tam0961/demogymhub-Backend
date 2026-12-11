@@ -206,6 +206,7 @@ async function plan(db: Db, access: Access, c: Loaded, input: TicketInput, today
   }
 
   if (type === 'transfer') {
+    if (c.package.category === 'pt_1on1' || c.package.category === 'pt_1on2') throw conflict('TRANSFER_NOT_ALLOWED', 'PT 1:1 and 1:2 packages cannot be transferred');
     const out: Plan = { ...base, ...same, fee: TRANSFER_FEE, data: { totalAmount: c.totalAmount + TRANSFER_FEE } };
     if (strict) {
       const tm = input.to_member;
