@@ -443,22 +443,37 @@ classesRouter.post('/:id/registrations', authorize('pt_sessions.create'), async 
   res.status(201).json({ data: regToApi(reg) });
 });
 
+const CANCEL_REFUND_MS = 12 * 3600000;
+
+async function cancelRefundable(tx: Tx, memberId: string, startAt: Date) {
+  if (startAt.getTime() - Date.now() < CANCEL_REFUND_MS) return false;
+  const dow = (new Date(startAt.getTime() + 7 * 3600000).getUTCDay() + 6) % 7;
+  const monday = new Date(new Date(`${vnDayOf(startAt)}T00:00:00+07:00`).getTime() - dow * 86400000);
+  const used = await tx.groupRegistration.count({
+    where: { memberId, status: 'cancelled', deducted: false, contractId: { not: null }, class: { status: { not: 'cancelled' }, startAt: { gte: monday, lt: new Date(monday.getTime() + 7 * 86400000) } } },
+  });
+  return used < 1;
+}
+
 classesRouter.post('/registrations/:id/cancel', authorize('pt_sessions.cancel'), async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
   const found = await prisma.groupRegistration.findUnique({ where: { id }, include: { class: { select: { branchId: true, startAt: true, endAt: true, muscleGroup: true } } } });
   if (!found || !branchAllowed(req.access!, found.class.branchId)) throw notFound('Registration not found');
+  let refunded = true;
   const out = await prisma.$transaction(async (tx) => {
     await lockKey(tx, 'class:' + found.classId);
     const cur = await tx.groupRegistration.findUniqueOrThrow({ where: { id } });
     if (cur.status !== 'booked' && cur.status !== 'waitlist') throw conflict('NOT_BOOKED', 'Only booked registrations can be cancelled');
-    await refund(tx, cur, req.auth!.userId, 'registration cancelled');
+    refunded = cur.status === 'waitlist' || (await cancelRefundable(tx, cur.memberId, found.class.startAt));
+    if (refunded) await refund(tx, cur, req.auth!.userId, 'registration cancelled');
+    else await tx.groupRegistration.update({ where: { id }, data: { status: 'cancelled', cancelledAt: new Date() } });
     if (cur.status === 'booked') await promoteWaitlist(tx, found.classId, req.auth!.userId);
     return tx.groupRegistration.findUniqueOrThrow({ where: { id }, include: regInclude });
   });
   await audit(req.auth!.userId, 'group_registration.cancelled', { after: regToApi(out) }, req.ip, id);
   if (found.status === 'booked') void syncCalendar('calendar_delete', found.name, [calLine(found.class)]);
   if (found.status === 'booked') void sendCancelMail({ name: found.name, email: found.email, memberId: found.memberId }, [calLine(found.class)]);
-  res.json({ data: regToApi(out) });
+  res.json({ data: regToApi(out), refunded });
 });
 
 async function completeClass(id: string) {

@@ -17,13 +17,13 @@ const MAX_PICK = 5;
 const VN_MS = 7 * 3600 * 1000;
 const hm = (d: Date) => new Date(d.getTime() + VN_MS).toISOString().slice(11, 16);
 
-/** Monday..Sunday of the visible week: the current week, and the next one from 01:00 Saturday. */
+/** Monday..Sunday of the visible week: the current week, and the next one from 08:00 Saturday. */
 export function visibleWeek(now = new Date()) {
   const vn = new Date(now.getTime() + VN_MS);
   const dow = vn.getUTCDay();
   const back = (dow + 6) % 7;
   let monday = new Date(Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() - back, 12));
-  if (dow === 0 || (dow === 6 && vn.getUTCHours() >= 1)) monday = new Date(monday.getTime() + 7 * 86400000);
+  if (dow === 0 || (dow === 6 && vn.getUTCHours() >= 8)) monday = new Date(monday.getTime() + 7 * 86400000);
   const sunday = new Date(monday.getTime() + 6 * 86400000);
   return { from: monday.toISOString().slice(0, 10), to: sunday.toISOString().slice(0, 10) };
 }
