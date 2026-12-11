@@ -7,7 +7,7 @@ import { fmtDate, todayVN } from '../../lib/dates';
 import { prisma } from '../../lib/prisma';
 import { getTemplate, type TemplateKey } from '../printing/routes';
 import { hasUsageDeadline, isDepositContract, ptUsageDeadline } from './service';
-import { htmlToRows, isHtml } from './htmlRows';
+import { htmlToRows, isHtml, type Row } from './htmlRows';
 
 const FONT_DIR = path.resolve(process.cwd(), 'assets', 'fonts');
 const PT_CATEGORIES = ['pt_1on1', 'pt_1on2', 'pt_group'];
@@ -99,6 +99,8 @@ export async function contractPdf(c: PdfContract): Promise<Buffer> {
   return templatePdf(await getTemplate(templateKeyFor(c)), v, c.signatureData, c.signedAt);
 }
 
+type Laid = { lines?: string[]; bold?: boolean; center?: boolean; img?: { img: PDFImage; w: number; h: number } }[];
+
 export interface PartySig { label: string; data: string; at: Date }
 
 export async function templatePdf(tpl: { title: string; body: string }, v: Record<string, string>, signatureData: string | null, signedAt: Date | null, parties?: PartySig[]): Promise<Buffer> {
@@ -120,8 +122,18 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
     }
   };
 
+  const footer = () => {
+    const pages = doc.getPages();
+    const code = v.ma_hop_dong || '';
+    pages.forEach((pg, i) => {
+      const t = `${code ? code + ' - ' : ''}Trang ${i + 1}/${pages.length}`;
+      pg.drawText(t, { x: (W - font.widthOfTextAtSize(t, 8)) / 2, y: 28, size: 8, font, color: rgb(0.5, 0.5, 0.5) });
+    });
+  };
+
   if (isHtml(tpl.body)) {
     const safe = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, esc(x)]));
+    const prepared: { row: Row; laid: Laid[]; offs: number[]; cols: number[]; rowH: number; heights: number[] }[] = [];
     for (const row of htmlToRows(fill(tpl.body, safe))) {
       const cw = W - 2 * M;
       const kv = row.length >= 2 && row.length <= 3 && row[0].length > 0 && row.slice(2).every((c) => !c.length) && row.every((c) => c.every((it) => it.kind === 'text' && !it.center));
@@ -151,27 +163,51 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
       );
       const heights = laid.map((parts) => parts.reduce((h, pt) => h + (pt.img ? pt.img.h + 4 : (pt.lines?.length ?? 0) * lead), 0));
       const rowH = Math.max(...heights, 0);
-      if (!rowH) continue;
-      need(Math.min(rowH, 200));
-      laid.forEach((parts, ci) => {
+      if (rowH) prepared.push({ row, laid, offs, cols, rowH, heights });
+    }
+    const pageInner = H - 2 * M;
+    const isHeading = (r: Row) => r.length === 1 && r[0].length === 1 && r[0][0].kind === 'text' && r[0][0].bold && r[0][0].text.length < 120;
+    const lineSplit = (r: Row) => r.length === 1 && r[0].every((it) => it.kind === 'text');
+    for (const [i, pr] of prepared.entries()) {
+      const next = prepared[i + 1];
+      const last = i === prepared.length - 2 && next && next.row.length > 1;
+      if (isHeading(pr.row) && next) need(Math.min(pr.rowH + Math.min(next.rowH, 150), pageInner));
+      else if (last) need(Math.min(pr.rowH + next.rowH, pageInner));
+      else if (!lineSplit(pr.row)) need(Math.min(pr.rowH, pageInner));
+      if (lineSplit(pr.row)) {
+        const parts = pr.laid[0] ?? [];
+        for (const pt of parts) {
+          for (const line of pt.lines ?? []) {
+            need(lead);
+            if (line) {
+              const f = pt.bold ? bold : font;
+              const x = pt.center ? M + ((pr.cols[0] ?? 0) - f.widthOfTextAtSize(line, size)) / 2 : M + 4;
+              page.drawText(line, { x, y: y - size, size, font: f, color: rgb(0.1, 0.1, 0.1) });
+            }
+            y -= lead;
+          }
+        }
+        continue;
+      }
+      pr.laid.forEach((parts, ci) => {
         let cy = y;
         for (const pt of parts) {
           if (pt.img) {
-            page.drawImage(pt.img.img, { x: M + (offs[ci] ?? 0) + 4, y: cy - pt.img.h, width: pt.img.w, height: pt.img.h });
+            page.drawImage(pt.img.img, { x: M + (pr.offs[ci] ?? 0) + 4, y: cy - pt.img.h, width: pt.img.w, height: pt.img.h });
             cy -= pt.img.h + 4;
             continue;
           }
           for (const line of pt.lines ?? []) {
             if (line) {
               const f = pt.bold ? bold : font;
-              const x = pt.center ? M + (offs[ci] ?? 0) + ((cols[ci] ?? 0) - f.widthOfTextAtSize(line, size)) / 2 : M + (offs[ci] ?? 0) + 4;
+              const x = pt.center ? M + (pr.offs[ci] ?? 0) + ((pr.cols[ci] ?? 0) - f.widthOfTextAtSize(line, size)) / 2 : M + (pr.offs[ci] ?? 0) + 4;
               page.drawText(line, { x, y: cy - size, size, font: f, color: rgb(0.1, 0.1, 0.1) });
             }
             cy -= lead;
           }
         }
       });
-      y -= rowH;
+      y -= pr.rowH;
     }
   } else {
     const title = fill(tpl.title, v);
@@ -205,6 +241,7 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
         page.drawText('(chữ ký lỗi)', { x, y: y - 50, size, font });
       }
     }
+    footer();
     return Buffer.from(await doc.save());
   }
 
@@ -227,5 +264,6 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
   } else {
     page.drawText('(chưa ký)', { x: M, y: y - 50, size, font, color: rgb(0.5, 0.5, 0.5) });
   }
+  footer();
   return Buffer.from(await doc.save());
 }
