@@ -4,7 +4,7 @@ import { getTemplate } from '../printing/routes';
 import { contractValues, templatePdf } from './pdf';
 
 type Full = Contract & { member: Member; package: Package; branch?: Branch | null };
-interface Payload { until?: string; from?: string; to_member?: { name?: string; phone?: string }; applied?: { from?: { name?: string; code?: string; phone?: string } } }
+interface Payload { until?: string; from?: string; to_member?: { name?: string; phone?: string; email?: string; dob?: string; id_number?: string; address?: string }; applied?: { from?: { name?: string; code?: string; phone?: string } } }
 
 const dmy = (s: string | Date | null | undefined) => {
   const iso = s instanceof Date ? s.toISOString().slice(0, 10) : (s ?? '');
@@ -39,7 +39,7 @@ export async function ticketValues(t: ContractTicket, c: Full): Promise<Record<s
   }
   if (t.type === 'transfer') {
     const f = p.applied?.from;
-    return { ...base, ten_hoi_vien: f?.name ?? base.ten_hoi_vien, ma_hoi_vien: f?.code ?? base.ma_hoi_vien, sdt: f?.phone ?? base.sdt, nguoi_nhan: p.to_member?.name ?? c.member.name, sdt_nguoi_nhan: p.to_member?.phone ?? c.member.phone, phi_chuyen_nhuong: vnd(t.fee), ly_do: reason };
+    return { ...base, ten_hoi_vien: f?.name ?? base.ten_hoi_vien, ma_hoi_vien: f?.code ?? base.ma_hoi_vien, sdt: f?.phone ?? base.sdt, nguoi_nhan: p.to_member?.name ?? c.member.name, sdt_nguoi_nhan: p.to_member?.phone ?? c.member.phone, nguoi_nhan_ngay_sinh: dmy(p.to_member?.dob), nguoi_nhan_cccd: p.to_member?.id_number ?? '-', nguoi_nhan_dia_chi: p.to_member?.address ?? '-', nguoi_nhan_email: p.to_member?.email ?? '-', phi_chuyen_nhuong: vnd(t.fee), ly_do: reason };
   }
   return { ...base, phi_nang_cap: vnd(Math.max(0, t.fee)), ngay_nang_cap: dmy(t.createdAt), ly_do: reason };
 }
