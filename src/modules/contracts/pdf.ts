@@ -121,9 +121,13 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
   if (isHtml(tpl.body)) {
     const safe = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, esc(x)]));
     for (const row of htmlToRows(fill(tpl.body, safe))) {
-      const colW = (W - 2 * M) / row.length;
+      const cw = W - 2 * M;
+      const kv = row.length >= 2 && row.length <= 3 && row[0].length > 0 && row.slice(2).every((c) => !c.length) && row.every((c) => c.every((it) => it.kind === 'text' && !it.center));
+      const cols = kv ? [cw / 3, (cw * 2) / 3] : row.map(() => cw / row.length);
+      const offs = cols.map((_, i) => cols.slice(0, i).reduce((a, b) => a + b, 0));
       const laid = await Promise.all(
-        row.map(async (items) => {
+        row.map(async (items, ci) => {
+          const colW = cols[ci] ?? cw / row.length;
           const parts: { lines?: string[]; bold?: boolean; center?: boolean; img?: { img: PDFImage; w: number; h: number } }[] = [];
           for (const it of items) {
             if (it.kind === 'text') parts.push({ lines: wrap(it.text, it.bold ? bold : font, size, colW - 8), bold: it.bold, center: it.center });
@@ -151,14 +155,14 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
         let cy = y;
         for (const pt of parts) {
           if (pt.img) {
-            page.drawImage(pt.img.img, { x: M + ci * colW + 4, y: cy - pt.img.h, width: pt.img.w, height: pt.img.h });
+            page.drawImage(pt.img.img, { x: M + (offs[ci] ?? 0) + 4, y: cy - pt.img.h, width: pt.img.w, height: pt.img.h });
             cy -= pt.img.h + 4;
             continue;
           }
           for (const line of pt.lines ?? []) {
             if (line) {
               const f = pt.bold ? bold : font;
-              const x = pt.center ? M + ci * colW + (colW - f.widthOfTextAtSize(line, size)) / 2 : M + ci * colW + 4;
+              const x = pt.center ? M + (offs[ci] ?? 0) + ((cols[ci] ?? 0) - f.widthOfTextAtSize(line, size)) / 2 : M + (offs[ci] ?? 0) + 4;
               page.drawText(line, { x, y: cy - size, size, font: f, color: rgb(0.1, 0.1, 0.1) });
             }
             cy -= lead;
