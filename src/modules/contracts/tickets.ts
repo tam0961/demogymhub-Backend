@@ -62,10 +62,7 @@ const bodySchema = z.object({
       member_id: uuid.optional(),
       name: z.string().trim().min(1).max(100).optional(),
       phone: phone.optional(),
-      email: z.string().trim().email().max(120).optional(),
       dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      id_number: z.string().trim().min(6).max(20).optional(),
-      address: z.string().trim().min(5).max(200).optional(),
     })
     .optional(),
   branch_id: uuid.optional(),
@@ -92,7 +89,7 @@ interface Plan {
   sessionsLeft: number | null;
   targetPackage?: Package;
   targetMemberId?: string;
-  newMember?: { name: string; phone: string; email: string; dob: string };
+  newMember?: { name: string; phone: string; dob: string };
   targetBranchId?: string;
   remaining?: number;
   scheduled?: boolean;
@@ -234,9 +231,9 @@ async function plan(db: Db, access: Access, c: Loaded, input: TicketInput, today
         out.data = { ...out.data, memberId: found.id };
       } else {
         if (!tm.name) throw badRequest('NAME_REQUIRED', 'A name is required to create the new member');
-        out.newMember = { name: tm.name, phone: tm.phone!, email: tm.email!, dob: tm.dob! };
+        out.newMember = { name: tm.name, phone: tm.phone!, dob: tm.dob! };
       }
-      if (!tm.id_number || !tm.address || !tm.email || !tm.dob) throw badRequest('RECEIVER_INFO_REQUIRED', 'The receiver needs an ID number, address, email and date of birth');
+      if (!tm.dob) throw badRequest('RECEIVER_INFO_REQUIRED', 'The receiver needs a date of birth');
     }
     return out;
   }
@@ -294,7 +291,7 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   if (p.newMember) {
     const dup = await tx.member.findFirst({ where: { phone: p.newMember.phone }, select: { id: true } });
     if (dup) throw conflict('DUPLICATE_PHONE', 'Phone number already exists');
-    const m = await tx.member.create({ data: { code: await nextMemberCode(), name: p.newMember.name, phone: p.newMember.phone, email: p.newMember.email, dob: dateOnly(p.newMember.dob), branchId: c.branchId } });
+    const m = await tx.member.create({ data: { code: await nextMemberCode(), name: p.newMember.name, phone: p.newMember.phone, dob: dateOnly(p.newMember.dob), branchId: c.branchId } });
     newMemberId = m.id;
   }
   const memberId = p.targetMemberId ?? newMemberId;
