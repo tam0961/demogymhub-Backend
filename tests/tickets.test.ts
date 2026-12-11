@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { addDays, dateOnly, todayVN } from '../src/lib/dates';
 import { bookingOutbox } from '../src/modules/pt/booking-mail';
+import { expireContracts } from '../src/modules/contracts/service';
 import { app, makeUser, tokenFor } from './helpers';
 
 const sfx = Date.now().toString(36);
@@ -212,9 +213,9 @@ describe('fees and effects', () => {
 
   it('freeze: a receptionist applies it at once, the contract stays frozen until staff reactivate it', async () => {
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
-    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 15)), reason: 'Di cong tac' });
+    const r = await post(rec, c.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 15)), reason: 'Di cong tac' });
     expect(r.status).toBe(201);
-    expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 0 });
+    expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 300_000 });
     const f = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
     expect(f.status).toBe('frozen');
     expect(iso(f.frozenUntil)).toBe(iso(addDays(today, 15)));
@@ -231,7 +232,7 @@ describe('fees and effects', () => {
   it('emails an applied ticket to the contract member and refuses a member without email', async () => {
     const m = await prisma.member.create({ data: { code: `TM${uniq()}`, name: 'Khach Mail', phone: phone(), email: `tk${uniq()}@example.com`, branchId: A } });
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90, member: m.id });
-    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const r = await post(rec, c.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
     const html = '<p>PHIEU BAO LUU</p><script>alert(1)</script><p onclick="x()">Noi dung</p>';
     const ok = await request(app).post(`/api/tickets/${r.body.data.ticket.id}/email`).set(hA(rec)).send({ subject: 'Phieu bao luu', html });
     expect(ok.status).toBe(200);
@@ -240,7 +241,7 @@ describe('fees and effects', () => {
     expect(sent.html).toContain('PHIEU BAO LUU');
     expect(sent.html).not.toMatch(/<script|onclick/i);
     const none = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
-    const r2 = await post(rec, none.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const r2 = await post(rec, none.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
     const bad = await request(app).post(`/api/tickets/${r2.body.data.ticket.id}/email`).set(hA(rec)).send({ subject: 'x', html });
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('NO_EMAIL');
@@ -250,7 +251,7 @@ describe('fees and effects', () => {
     const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const m = await prisma.member.create({ data: { code: `TM${uniq()}`, name: 'Khach Ky', phone: phone(), email: `ky${uniq()}@example.com`, branchId: A } });
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90, member: m.id });
-    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const r = await post(rec, c.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
     const id = r.body.data.ticket.id;
     expect((await request(app).get(`/api/tickets/${id}/pdf`).set(hA(rec))).status).toBe(404);
     const ok = await request(app).post(`/api/tickets/${id}/sign`).set(hA(rec)).send({ signature: png });
@@ -271,7 +272,7 @@ describe('fees and effects', () => {
   it('sign still saves the PDF when the member has no email', async () => {
     const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
-    const r = await post(rec, c.id, { type: 'freeze', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
+    const r = await post(rec, c.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 10)), reason: 'Di cong tac' });
     const ok = await request(app).post(`/api/tickets/${r.body.data.ticket.id}/sign`).set(hA(rec)).send({ signature: png });
     expect(ok.status).toBe(200);
     expect(ok.body.data).toMatchObject({ signed: true, emailed: false });
@@ -281,11 +282,42 @@ describe('fees and effects', () => {
     const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, days: 90 });
     const no = await post(own, c.id, { type: 'freeze' }, hOwn as never);
     expect(no.status).toBe(400);
-    const past = await post(own, c.id, { type: 'freeze', until: iso(today) }, hOwn as never);
+    const past = await post(own, c.id, { type: 'freeze', preset: '6m', until: iso(today) }, hOwn as never);
     expect(past.status).toBe(400);
+    const nop = await post(own, c.id, { type: 'freeze', until: iso(addDays(today, 5)) }, hOwn as never);
+    expect(nop.status).toBe(400);
+    expect(nop.body.error.code).toBe('PRESET_REQUIRED');
     const fz = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, days: 90, status: 'frozen' });
-    const bad = await post(own, fz.id, { type: 'freeze', until: iso(addDays(today, 5)) }, hOwn as never);
+    const bad = await post(own, fz.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 5)) }, hOwn as never);
     expect(bad.status).toBe(409);
+  });
+
+  it('freeze fee follows the preset and a future start date is scheduled, then starts by itself', async () => {
+    const quote = async (id: string, q: Record<string, string | null>) => (await request(app).get(`/api/contracts/${id}/ticket-quote`).query({ type: 'freeze', ...q }).set(hOwn())).body.data.fee;
+    const c = await mkContract({ pkg: 'm3', total: 3_000_000, paid: 3_000_000, startAgo: 10, days: 90 });
+    expect(await quote(c.id, { preset: '6m', until: iso(addDays(today, 180)) })).toBe(300_000);
+    expect(await quote(c.id, { preset: '12m', until: iso(addDays(today, 365)) })).toBe(500_000);
+    expect(await quote(c.id, { preset: 'other', until: iso(addDays(today, 40)) })).toBe(500_000);
+    const r = await post(own, c.id, { type: 'freeze', preset: 'other', from: iso(addDays(today, 5)), until: iso(addDays(today, 35)), reason: 'Di cong tac', paid: 200_000 }, hOwn as never);
+    expect(r.status).toBe(201);
+    expect(r.body.data.ticket).toMatchObject({ status: 'applied', fee: 500_000 });
+    const f = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
+    expect(f).toMatchObject({ status: 'active', totalAmount: 3_000_000 });
+    expect(iso(f.frozenFrom)).toBe(iso(addDays(today, 5)));
+    const pay = await prisma.payment.findFirstOrThrow({ where: { contractId: c.id, note: 'Ticket freeze' } });
+    expect(pay.amount).toBe(200_000);
+    const again = await post(own, c.id, { type: 'freeze', preset: '6m', until: iso(addDays(today, 60)), reason: 'x' }, hOwn as never);
+    expect(again.status).toBe(409);
+    expect((await expireContracts(new Date())).frozen ?? 0).toBeGreaterThanOrEqual(0);
+    expect((await prisma.contract.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('active');
+    const later = new Date(Date.now() + 6 * 86_400_000);
+    await expireContracts(later);
+    const g = await prisma.contract.findUniqueOrThrow({ where: { id: c.id } });
+    expect(g.status).toBe('frozen');
+    expect(g.frozenFrom).toBeNull();
+    expect(iso(g.frozenUntil)).toBe(iso(addDays(today, 35)));
+    const ev = await prisma.contractEvent.findFirstOrThrow({ where: { contractId: c.id, type: 'frozen' } });
+    expect((ev.diff as { remaining_days: number }).remaining_days).toBe(74);
   });
 
   it('transfer refuses the same member and a member of another branch', async () => {

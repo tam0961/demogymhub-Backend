@@ -572,7 +572,7 @@ contractsRouter.post('/:id/freeze', authorize('contracts.freeze'), async (req, r
     const remaining = f.endDate && f.endDate > today ? Math.round((f.endDate.getTime() - today.getTime()) / 86400000) : 0;
     const u = await tx.contract.update({
       where: { id },
-      data: { status: 'frozen', frozenUntil: until },
+      data: { status: 'frozen', frozenUntil: until, frozenFrom: null },
       include: { member: true, package: true },
     });
     await addEvent(tx, id, 'frozen', userId, b.reason, {

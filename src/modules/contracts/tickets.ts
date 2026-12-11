@@ -31,6 +31,9 @@ export type TicketType = (typeof TICKET_TYPES)[number];
 
 const APPROVAL_TYPES: TicketType[] = ['downgrade', 'cancel'];
 const TRANSFER_FEE = 500_000;
+const FREEZE_PRESETS = ['6m', '12m', 'other'] as const;
+const FREEZE_FEE: Record<(typeof FREEZE_PRESETS)[number], number> = { '6m': 300_000, '12m': 500_000, other: 500_000 };
+const FREEZE_MAX_DAYS = 731;
 const CANCEL_KEEP = 0.9;
 const DAY = 86_400_000;
 
@@ -55,6 +58,8 @@ const bodySchema = z.object({
   to_member: z.object({ member_id: uuid.optional(), name: z.string().trim().min(1).max(100).optional(), phone: phone.optional() }).optional(),
   branch_id: uuid.optional(),
   until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  preset: z.enum(FREEZE_PRESETS).optional(),
   paid: z.number().int().min(0).optional(),
   method: z.enum(METHODS).optional(),
   reason: z.string().trim().max(500).optional(),
@@ -78,6 +83,7 @@ interface Plan {
   newMember?: { name: string; phone: string };
   targetBranchId?: string;
   remaining?: number;
+  scheduled?: boolean;
 }
 
 /** Remaining share of the contract: sessions left / total for session packages, days left / total days for time packages. */
@@ -183,14 +189,19 @@ async function plan(db: Db, access: Access, c: Loaded, input: TicketInput, today
 
   if (type === 'freeze') {
     if (c.status !== 'active') throw conflict('INVALID_STATE', 'Only an active contract can be frozen');
+    if (c.frozenFrom) throw conflict('FREEZE_SCHEDULED', 'A freeze is already scheduled for this contract');
     if (!input.until) throw badRequest('UNTIL_REQUIRED', 'until is required for a freeze ticket');
+    if (!input.preset) throw badRequest('PRESET_REQUIRED', 'preset (6m, 12m or other) is required for a freeze ticket');
+    const from = input.from ? dateOnly(input.from) : today;
+    if (from < today || from > addDays(today, 365)) throw badRequest('INVALID_FROM', 'from must be today or a later day within 365 days');
     const until = dateOnly(input.until);
-    if (until <= today || until > addDays(today, 365)) throw badRequest('INVALID_UNTIL', 'until must be after today and within 365 days');
-    const remaining = c.endDate && c.endDate > today ? dayDiff(c.endDate, today) : 0;
+    if (until <= from || until > addDays(from, FREEZE_MAX_DAYS)) throw badRequest('INVALID_UNTIL', `until must be after the start date and within ${FREEZE_MAX_DAYS} days of it`);
+    const scheduled = from > today;
+    const remaining = c.endDate && c.endDate > from ? dayDiff(c.endDate, from) : 0;
     return {
-      ...base, ...same, fee: 0, remaining,
-      note: `${remaining} days stay on the contract until it is reactivated`,
-      data: { status: 'frozen', frozenUntil: until },
+      ...base, ...same, fee: FREEZE_FEE[input.preset], remaining, scheduled,
+      note: scheduled ? `Freeze starts on ${iso(from)}; ${remaining} days stay on the contract until it is reactivated` : `${remaining} days stay on the contract until it is reactivated`,
+      data: scheduled ? { frozenFrom: from, frozenUntil: until } : { status: 'frozen', frozenUntil: until, frozenFrom: null },
     };
   }
 
@@ -316,8 +327,8 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   await syncMemberStatus(tx, c.memberId);
   if (memberId && memberId !== c.memberId) await syncMemberStatus(tx, memberId);
 
-  await addEvent(tx, c.id, type === 'freeze' ? 'frozen' : `ticket_${type}`, actor.id, reason, {
-    ...(type === 'freeze' && { status: { from: 'active', to: 'frozen' }, until: input.until, remaining_days: p.remaining ?? 0 }),
+  await addEvent(tx, c.id, type === 'freeze' ? (p.scheduled ? 'freeze_scheduled' : 'frozen') : `ticket_${type}`, actor.id, reason, {
+    ...(type === 'freeze' && { ...(!p.scheduled && { status: { from: 'active', to: 'frozen' } }), from: input.from ?? iso(today), until: input.until, preset: input.preset, remaining_days: p.remaining ?? 0 }),
     fee: p.fee,
     payment_id: paymentId,
     paid_amount: paidAfter,
@@ -390,10 +401,10 @@ contractTicketsRouter.use(authenticate);
 
 contractTicketsRouter.get('/:id/ticket-quote', authorize('contracts.create'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const q = z.object({ type: z.enum(TICKET_TYPES), package_id: uuid.optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
+  const q = z.object({ type: z.enum(TICKET_TYPES), package_id: uuid.optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), preset: z.enum(FREEZE_PRESETS).optional() }).parse(req.query);
   const actor = actorOf(req);
   const c = await loadContract(prisma as unknown as Db, actor.access, id);
-  const p = await plan(prisma as unknown as Db, actor.access, c, { type: q.type, package_id: q.package_id, until: q.until }, dateOnly(todayVN()), false);
+  const p = await plan(prisma as unknown as Db, actor.access, c, { type: q.type, package_id: q.package_id, until: q.until, from: q.from, preset: q.preset }, dateOnly(todayVN()), false);
   res.json({
     data: {
       type: q.type,
@@ -524,9 +535,10 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const DOC_LABEL: Record<string, string> = { freeze: 'Phiếu bảo lưu', transfer: 'Phiếu chuyển nhượng', upgrade: 'Phiếu nâng cấp' };
 const mailVars = (t: TicketRow) => {
   const label = DOC_LABEL[t.type] ?? 'Phiếu hợp đồng';
-  const pl = (t.payload ?? {}) as { until?: string; to_member?: { name?: string } };
-  const until = pl.until ? pl.until.split('-').reverse().join('/') : '';
-  return { loai_phieu: label, loai_phieu_thuong: label.toLowerCase(), ma_hop_dong: t.contract.code, ten_hoi_vien: t.contract.member.name, bao_luu_den: until, nguoi_nhan: pl.to_member?.name ?? '' };
+  const pl = (t.payload ?? {}) as { until?: string; from?: string; to_member?: { name?: string } };
+  const dmyOf = (s?: string) => (s ? s.split('-').reverse().join('/') : '');
+  const until = dmyOf(pl.until);
+  return { bao_luu_tu: dmyOf(pl.from) || dmyOf(t.createdAt.toISOString().slice(0, 10)), phi_bao_luu: `${new Intl.NumberFormat('vi-VN').format(Math.max(0, t.fee))} đ`, loai_phieu: label, loai_phieu_thuong: label.toLowerCase(), ma_hop_dong: t.contract.code, ten_hoi_vien: t.contract.member.name, bao_luu_den: until, nguoi_nhan: pl.to_member?.name ?? '' };
 };
 
 async function mailTicket(t: TicketRow, subject: string, html: string, pdf: Buffer | null) {

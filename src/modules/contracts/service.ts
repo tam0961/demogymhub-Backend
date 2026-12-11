@@ -350,6 +350,7 @@ export function contractToApi(c: Full, extra: Extra = {}) {
     signed_at: c.signedAt,
     activated_at: c.activatedAt,
     frozen_until: fmtDate(c.frozenUntil),
+    frozen_from: fmtDate(c.frozenFrom),
     renewed_from_id: c.renewedFromId,
     bundle_of_id: c.bundleOfId,
     sale: c.saleUserId || c.saleName ? { id: c.saleUserId, name: c.saleName } : null,
@@ -392,7 +393,25 @@ export async function expireContracts(now = new Date()) {
       await syncMemberStatus(tx, c.memberId);
     });
   }
-  return { expired, unfrozen: 0 };
+  const sched = await prisma.contract.findMany({ where: { status: 'active', frozenFrom: { lte: today } }, select: { id: true, memberId: true } });
+  let frozen = 0;
+  for (const c of sched) {
+    await prisma.$transaction(async (tx) => {
+      await lockContract(tx, c.id);
+      const f = await tx.contract.findUniqueOrThrow({ where: { id: c.id } });
+      if (f.status !== 'active' || !f.frozenFrom || f.frozenFrom > today) return;
+      const remaining = f.endDate && f.endDate > today ? Math.round((f.endDate.getTime() - today.getTime()) / 86400000) : 0;
+      await tx.contract.update({ where: { id: c.id }, data: { status: 'frozen', frozenFrom: null } });
+      await addEvent(tx, c.id, 'frozen', null, 'scheduled freeze started', {
+        status: { from: 'active', to: 'frozen' },
+        until: f.frozenUntil?.toISOString().slice(0, 10) ?? null,
+        remaining_days: remaining,
+      });
+      await syncMemberStatus(tx, f.memberId);
+      frozen++;
+    });
+  }
+  return { expired, unfrozen: 0, frozen };
 }
 
 export function startExpireJob(everyMs = 3600_000) {

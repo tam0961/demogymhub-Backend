@@ -4,7 +4,7 @@ import { getTemplate } from '../printing/routes';
 import { contractValues, templatePdf } from './pdf';
 
 type Full = Contract & { member: Member; package: Package; branch?: Branch | null };
-interface Payload { until?: string; to_member?: { name?: string; phone?: string }; applied?: { from?: { name?: string; code?: string; phone?: string } } }
+interface Payload { until?: string; from?: string; to_member?: { name?: string; phone?: string }; applied?: { from?: { name?: string; code?: string; phone?: string } } }
 
 const dmy = (s: string | Date | null | undefined) => {
   const iso = s instanceof Date ? s.toISOString().slice(0, 10) : (s ?? '');
@@ -30,12 +30,12 @@ export async function ticketValues(t: ContractTicket, c: Full): Promise<Record<s
   const p = (t.payload ?? {}) as Payload;
   const reason = t.reason || '-';
   if (t.type === 'freeze') {
-    const from = t.createdAt.toISOString().slice(0, 10);
-    const evs = await prisma.contractEvent.findMany({ where: { contractId: c.id, type: 'frozen' }, select: { createdAt: true, diff: true } });
+    const from = p.from ?? t.createdAt.toISOString().slice(0, 10);
+    const evs = await prisma.contractEvent.findMany({ where: { contractId: c.id, type: { in: ['frozen', 'freeze_scheduled'] } }, select: { createdAt: true, diff: true } });
     const near = evs.sort((a, b) => Math.abs(a.createdAt.getTime() - t.createdAt.getTime()) - Math.abs(b.createdAt.getTime() - t.createdAt.getTime()))[0];
     const left = (near?.diff as { remaining_days?: number } | null)?.remaining_days;
     const days = p.until ? Math.max(0, Math.round((Date.parse(p.until) - Date.parse(from)) / DAY)) : null;
-    return { ...base, bao_luu_tu: dmy(from), bao_luu_den: dmy(p.until), so_ngay_bao_luu: days != null ? String(days) : '-', so_ngay_con: left != null ? String(left) : '-', phi_bao_luu: vnd(0), ly_do: reason };
+    return { ...base, bao_luu_tu: dmy(from), bao_luu_den: dmy(p.until), so_ngay_bao_luu: days != null ? String(days) : '-', so_ngay_con: left != null ? String(left) : '-', phi_bao_luu: vnd(t.fee), ly_do: reason };
   }
   if (t.type === 'transfer') {
     const f = p.applied?.from;
