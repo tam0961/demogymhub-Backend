@@ -99,7 +99,9 @@ export async function contractPdf(c: PdfContract): Promise<Buffer> {
   return templatePdf(await getTemplate(templateKeyFor(c)), v, c.signatureData, c.signedAt);
 }
 
-export async function templatePdf(tpl: { title: string; body: string }, v: Record<string, string>, signatureData: string | null, signedAt: Date | null): Promise<Buffer> {
+export interface PartySig { label: string; data: string; at: Date }
+
+export async function templatePdf(tpl: { title: string; body: string }, v: Record<string, string>, signatureData: string | null, signedAt: Date | null, parties?: PartySig[]): Promise<Buffer> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(readFileSync(path.join(FONT_DIR, 'BeVietnamPro-Regular.ttf')), { subset: true });
@@ -182,6 +184,28 @@ export async function templatePdf(tpl: { title: string; body: string }, v: Recor
       if (line) page.drawText(line, { x: M, y: y - size, size, font, color: rgb(0.1, 0.1, 0.1) });
       y -= lead;
     }
+  }
+
+  if (parties?.length) {
+    y -= 16;
+    need(150);
+    const colW = (W - 2 * M) / parties.length;
+    for (const [i, pt] of parties.entries()) {
+      const x = M + i * colW;
+      page.drawText(pt.label, { x, y: y - size, size, font: bold });
+      page.drawText(`Ký lúc: ${dmy(pt.at)}`, { x, y: y - size - 16, size: 9, font, color: rgb(0.4, 0.4, 0.4) });
+      try {
+        const m = /^data:image\/(png|jpe?g);base64,(.+)$/s.exec(pt.data);
+        const bytes = Buffer.from(m ? m[2] : pt.data, 'base64');
+        const isJpg = m ? m[1] !== 'png' : bytes[0] === 0xff;
+        const img = isJpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
+        const k = Math.min((colW - 16) / img.width, 90 / img.height, 1);
+        page.drawImage(img, { x, y: y - 36 - img.height * k, width: img.width * k, height: img.height * k });
+      } catch {
+        page.drawText('(chữ ký lỗi)', { x, y: y - 50, size, font });
+      }
+    }
+    return Buffer.from(await doc.save());
   }
 
   y -= 16;

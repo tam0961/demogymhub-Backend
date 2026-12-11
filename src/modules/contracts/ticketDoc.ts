@@ -1,7 +1,7 @@
 import type { Contract, ContractTicket, Member, Package, Branch } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { getTemplate } from '../printing/routes';
-import { contractValues, templatePdf } from './pdf';
+import { contractValues, templatePdf, type PartySig } from './pdf';
 
 type Full = Contract & { member: Member; package: Package; branch?: Branch | null };
 interface Payload { until?: string; from?: string; to_member?: { name?: string; phone?: string; email?: string; dob?: string; id_number?: string; address?: string }; applied?: { from?: { name?: string; code?: string; phone?: string } } }
@@ -44,6 +44,6 @@ export async function ticketValues(t: ContractTicket, c: Full): Promise<Record<s
   return { ...base, phi_nang_cap: vnd(Math.max(0, t.fee)), ngay_nang_cap: dmy(t.createdAt), ly_do: reason };
 }
 
-export async function ticketPdf(t: ContractTicket, c: Full, signature: string, signedAt: Date): Promise<Buffer> {
-  return templatePdf(await ticketTemplate(t.type), await ticketValues(t, c), signature, signedAt);
+export async function ticketPdf(t: ContractTicket, c: Full, signature: string | null, signedAt: Date, parties?: PartySig[]): Promise<Buffer> {
+  return templatePdf(await ticketTemplate(t.type), await ticketValues(t, c), signature, signedAt, parties);
 }

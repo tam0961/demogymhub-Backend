@@ -10,6 +10,7 @@ import { authenticate, authorize } from '../../middlewares/auth';
 import { nextPaymentRef } from '../payments/service';
 import { deliver } from '../pt/booking-mail';
 import { ticketPdf } from './ticketDoc';
+import type { PartySig } from './pdf';
 import { getEventMail, renderEventMail } from '../events/mail';
 import { branchFilter } from '../rbac/scope';
 import { branchAllowed, can, type Access } from '../rbac/service';
@@ -50,6 +51,7 @@ const phone = z
   .transform((s) => s.replace(/[\s.\-()]/g, ''))
   .pipe(z.string().regex(/^\+?\d{9,15}$/, 'invalid phone'));
 
+const PARTIES = ['transferor', 'receiver'] as const;
 const METHODS = ['cash', 'transfer', 'card', 'ewallet', 'vietqr'] as const;
 
 const bodySchema = z.object({
@@ -367,7 +369,7 @@ async function applyTicket(tx: Db, actor: Actor, contractId: string, input: Tick
   return { ticket, contract: fresh, paymentId, fee: p.fee };
 }
 
-const TICKET_INCLUDE = { contract: { include: { member: true } }, file: { select: { signedAt: true, emailedAt: true, emailedTo: true } } } satisfies Prisma.ContractTicketInclude;
+const TICKET_INCLUDE = { contract: { include: { member: true } }, file: { select: { signedAt: true, emailedAt: true, emailedTo: true } }, signatures: { select: { party: true, signedAt: true } } } satisfies Prisma.ContractTicketInclude;
 type TicketRow = Prisma.ContractTicketGetPayload<{ include: typeof TICKET_INCLUDE }>;
 
 async function ticketsToApi(rows: TicketRow[]) {
@@ -392,6 +394,7 @@ async function ticketsToApi(rows: TicketRow[]) {
     decided_at: r.decidedAt,
     created_at: r.createdAt,
     signed_at: r.file?.signedAt ?? null,
+    signed_parties: r.signatures.map((x) => ({ party: x.party, signed_at: x.signedAt })),
     emailed_at: r.file?.emailedAt ?? null,
     emailed_to: r.file?.emailedTo ?? null,
   }));
@@ -578,11 +581,32 @@ ticketsRouter.post('/:id/sign', authorize('contracts.create'), async (req, res) 
   const t = await scopedTicket(req, uuid.parse(req.params.id));
   if (t.status !== 'applied') throw conflict('INVALID_STATE', 'Only an applied ticket can be signed');
   if (t.file) throw conflict('ALREADY_SIGNED', 'Ticket is already signed');
-  const b = z.object({ signature: z.string().min(3).max(200000) }).parse(req.body);
+  const b = z.object({ signature: z.string().min(3).max(200000), party: z.enum(PARTIES).optional() }).parse(req.body);
   const userId = req.auth!.userId;
   const full = await prisma.contract.findUniqueOrThrow({ where: { id: t.contractId }, include: { member: true, package: true, branch: true } });
   const signedAt = new Date();
-  const pdf = await ticketPdf(t, full, b.signature, signedAt);
+  let parties: PartySig[] | undefined;
+  if (t.type === 'transfer') {
+    if (!b.party) throw badRequest('PARTY_REQUIRED', 'party is required to sign a transfer ticket');
+    if (t.signatures.some((x) => x.party === b.party)) throw conflict('ALREADY_SIGNED', 'This party has already signed');
+    await prisma.$transaction(async (tx) => {
+      await tx.ticketSignature.create({ data: { ticketId: t.id, party: b.party!, data: b.signature, signedAt, signedBy: userId } });
+      await addEvent(tx, t.contractId, 'ticket_party_signed', userId, null, { ticket_id: t.id, party: b.party });
+    });
+    const all = await prisma.ticketSignature.findMany({ where: { ticketId: t.id } });
+    const pick = (party: string) => all.find((x) => x.party === party);
+    const from = pick('transferor');
+    const to = pick('receiver');
+    if (!from || !to) {
+      await audit(userId, 'contract.ticket_party_signed', { ticket_id: t.id, party: b.party }, req.ip, t.contractId);
+      return res.json({ data: { signed: false, waiting_for: from ? 'receiver' : 'transferor', emailed: false, to: null } });
+    }
+    parties = [
+      { label: 'Bên chuyển nhượng ký', data: from.data, at: from.signedAt },
+      { label: 'Bên nhận chuyển nhượng ký', data: to.data, at: to.signedAt },
+    ];
+  }
+  const pdf = await ticketPdf(t, full, parties ? null : b.signature, signedAt, parties);
   await prisma.$transaction(async (tx) => {
     await tx.ticketFile.create({ data: { ticketId: t.id, data: new Uint8Array(pdf), signedAt, signedBy: userId } });
     await addEvent(tx, t.contractId, 'ticket_signed', userId, null, { ticket_id: t.id, type: t.type });
