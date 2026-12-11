@@ -176,8 +176,6 @@ export async function sendZns(a: SendArgs): Promise<{ status: 'sent' | 'failed' 
   const phone = normalizePhone(a.phone);
   if (phone.length < 10) return { status: 'skipped', error: 'invalid phone' };
   const key = a.force ? `${a.dedupeKey}#${Date.now()}` : a.dedupeKey;
-  const failed = await prisma.znsLog.count({ where: { dedupeKey: { startsWith: `${a.dedupeKey}#failed` } } });
-  if (!a.force && failed >= 3) return { status: 'skipped', error: 'too many failures' };
   let log;
   try {
     log = await prisma.znsLog.create({
@@ -189,7 +187,7 @@ export async function sendZns(a: SendArgs): Promise<{ status: 'sent' | 'failed' 
   const data: Record<string, string> = {};
   for (const [param, variable] of Object.entries(ev.params)) if (param && variable) data[param] = a.vars[variable] ?? '';
   const fail = async (error: string) => {
-    await prisma.znsLog.update({ where: { id: log.id }, data: { status: 'failed', error, dedupeKey: `${a.dedupeKey}#failed${log.id}` } });
+    await prisma.znsLog.update({ where: { id: log.id }, data: { status: 'failed', error } });
     return { status: 'failed' as const, error };
   };
   try {

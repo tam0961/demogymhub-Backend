@@ -98,7 +98,7 @@ export async function sendEventMail(a: { event: MailEvent; dedupeKey: string; to
     await prisma.eventMailLog.update({ where: { id }, data: { status: 'sent' } });
     return { status: 'sent' as const };
   } catch (e) {
-    await prisma.eventMailLog.update({ where: { id }, data: { status: 'failed', error: e instanceof Error ? e.message.slice(0, 300) : 'error', dedupeKey: `${a.dedupeKey}#failed${id}` } });
+    await prisma.eventMailLog.update({ where: { id }, data: { status: 'failed', error: e instanceof Error ? e.message.slice(0, 300) : 'error' } });
     return { status: 'failed' as const };
   }
 }
@@ -120,6 +120,7 @@ export async function mailContractActivated(contractId: string) {
     if (!c || c.status !== 'active' || c.bundleOfId) return;
     const cfg = await getEventMail('new_contract');
     if (!cfg.enabled || !c.member.email?.trim()) return;
+    if (await prisma.eventMailLog.findFirst({ where: { dedupeKey: `signed_contract:${c.id}`, status: 'sent' }, select: { id: true } })) return;
     let files: MailFile[] | undefined;
     if (cfg.attach) {
       const f = await prisma.contractFile.findUnique({ where: { contractId: c.id }, select: { data: true } });
@@ -135,8 +136,10 @@ export async function mailContractActivated(contractId: string) {
 export async function mailSignedContract(headId: string, files: MailFile[]) {
   const c = await prisma.contract.findUnique({ where: { id: headId }, include: CONTRACT_INCLUDE });
   if (!c?.member.email?.trim() || !files.length) return;
+  const activated = await prisma.eventMailLog.findFirst({ where: { dedupeKey: `new_contract:${c.id}`, status: 'sent' }, select: { id: true } });
+  if (activated) return;
   const cfg = await getEventMail('new_contract');
-  await sendEventMail({ event: 'new_contract', dedupeKey: `new_contract:${c.id}`, to: c.member.email, vars: baseVars(c), files: cfg.attach ? files : undefined, cc: config.BOOKING_ADMIN_EMAIL || undefined });
+  await sendEventMail({ event: 'new_contract', dedupeKey: `signed_contract:${c.id}`, to: c.member.email, vars: baseVars(c), files: cfg.attach ? files : undefined, cc: config.BOOKING_ADMIN_EMAIL || undefined });
 }
 
 export const eventMailRouter = Router();
