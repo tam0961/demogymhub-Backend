@@ -34,8 +34,10 @@ export async function activateContract(id: string, userId: string | null, ip: st
       total_amount: f.totalAmount,
       allow_debt: b.allow_debt,
     });
-    const kids = await tx.contract.findMany({ where: { bundleOfId: id, status: 'signed' } });
+    const kids = await tx.contract.findMany({ where: { bundleOfId: id, status: 'signed' }, include: { package: { select: { category: true } } } });
+    let memberActivated = u.package.category === 'member';
     for (const k of kids) {
+      if (k.package.category === 'member') memberActivated = true;
       await lockContract(tx, k.id);
       const prev = await tx.contract.findFirst({
         where: { memberId: f.memberId, id: { not: k.id }, status: 'active', package: { category: 'member' }, endDate: { gte: start } },
@@ -54,6 +56,28 @@ export async function activateContract(id: string, userId: string | null, ip: st
         bundle_of: id,
         extends_contract_id: prev?.id ?? null,
       });
+    }
+    if (memberActivated) {
+      const top = await tx.contract.findFirst({
+        where: { memberId: f.memberId, status: 'active', package: { category: 'member' }, endDate: { not: null } },
+        orderBy: { endDate: 'desc' },
+        select: { endDate: true },
+      });
+      if (top?.endDate) {
+        const groups = await tx.contract.findMany({
+          where: { memberId: f.memberId, status: { in: ['active', 'expired'] }, sessionsLeft: { gt: 0 }, package: { category: 'pt_group' }, OR: [{ endDate: null }, { endDate: { lt: top.endDate } }] },
+        });
+        for (const g of groups) {
+          if (!g.endDate) continue;
+          await lockContract(tx, g.id);
+          await tx.contract.update({ where: { id: g.id }, data: { status: 'active', endDate: top.endDate } });
+          await addEvent(tx, g.id, 'extended', userId, 'member renewal', {
+            status: { from: g.status, to: 'active' },
+            end_date: { from: g.endDate.toISOString().slice(0, 10), to: top.endDate.toISOString().slice(0, 10) },
+            by_contract_id: id,
+          });
+        }
+      }
     }
     await syncMemberStatus(tx, f.memberId);
     return u;
